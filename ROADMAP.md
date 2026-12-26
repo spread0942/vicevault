@@ -1,10 +1,13 @@
 # Roadmap
 
+Vedi anche [Idee per ViceVault](docs/idee.md) per le proposte su disegno, esplorazione e riproduzione.
+
 ## M0 — suite sintetica superata, verifiche residue aperte
 
 - [x] Prototipo runner locale, provider, fixture sintetiche e test Go.
 - [x] Verifica del rifiuto quando Podman è indisponibile.
-- [ ] Inizializzazione Git in workspace scrivibile e toolchain frontend.
+- [x] Cronologia Git locale con `./git-local`.
+- [ ] Completare la configurazione della toolchain frontend.
 - [x] Primo collaudo sintetico in Podman rootless con AppArmor in enforcement.
 - [x] Installazione del profilo AppArmor in enforcement e test CPU con contabilizzazione RAM.
 - [ ] Verifica dopo riavvio, build verificabile e profilo seccomp dedicato.

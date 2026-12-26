@@ -42,6 +42,10 @@ La galleria contiene fino a 120 immagini JPEG con lato lungo fino a 4096 pixel. 
 
 ## Sviluppo
 
+Le [idee per ViceVault](docs/idee.md) raccolgono le proposte da riprendere.
+
+La cartella .git è in sola lettura in questo ambiente. La cronologia locale del progetto è in `.vicevault-git/` e si consulta dalla radice con `./git-local status` e `./git-local log --oneline`. Per le prossime modifiche usare `./git-local add` sui file interessati e `./git-local commit` dopo le verifiche.
+
 `make test` compila e verifica Go. React e ReactDOM 17.0.2 UMD sono inclusi con licenza MIT in cmd/vicevault/public. Il bundle è già pronto. Per ricompilare dopo modifiche TSX eseguire `cd web && npm install && npm run build` con Node e accesso al registro npm. esbuild traspila senza controllo statico completo dei tipi. Nessuna dipendenza npm a runtime. Con Node 22.18 o successivo eseguire `node web/frames.test.mjs` per i test della modalità Scatti.
 
 Il laboratorio M0 è separato dal server web. [API](docs/catalog-api.md) · [Sicurezza](SECURITY.md) · [Roadmap](ROADMAP.md)
