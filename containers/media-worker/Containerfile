@@ -1,0 +1,7 @@
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* && mkdir /job /input && touch /input/media
+COPY worker /usr/local/bin/vv-worker
+USER 65532:65532
+RUN test -x /usr/local/bin/vv-worker && test ! -w /usr/local/bin/vv-worker
+ENTRYPOINT ["/usr/local/bin/vv-worker"]

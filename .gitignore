@@ -1,0 +1,14 @@
+/.cache/
+/bin/
+/data/
+/runtime/
+/backups/
+/cache/
+.env
+*.sqlite*
+/.vicevault-git/
+/.aws/
+/.agents/
+/.codex/
+node_modules/
+.env.*
