@@ -105,7 +105,26 @@ La galleria contiene fino a 120 immagini JPEG con lato lungo fino a 4096 pixel. 
 
 Le [idee per ViceVault](docs/idee.md) raccolgono le proposte da riprendere.
 
-La cartella .git è in sola lettura in questo ambiente. La cronologia locale del progetto è in `.vicevault-git/` e si consulta dalla radice con `./git-local status` e `./git-local log --oneline`. Per le prossime modifiche usare `./git-local add` sui file interessati e `./git-local commit` dopo le verifiche.
+### Git locale
+
+La cronologia è in `.vicevault-git/`. Dalla radice del progetto puoi consultarla anche quando `.git` è in sola lettura.
+
+```sh
+./git-local status
+./git-local log --oneline --graph --decorate
+./git-local show --stat HEAD
+```
+
+Per usare anche `git status` e gli strumenti che cercano `.git`, esegui una volta questi comandi dalla radice del progetto nel terminale del PC. Se `.git` è assente, viene creato un file che punta alla cronologia esistente. Se il percorso è già occupato, resta intatto e puoi continuare a usare `./git-local`.
+
+```sh
+if [ -f .vicevault-git/HEAD ] && [ ! -e .git ] && [ ! -L .git ]; then
+    (set -C; printf '%s\n' 'gitdir: .vicevault-git' > .git)
+fi
+git status
+```
+
+Per ogni attività che modifica il progetto, crea un commit dedicato dopo le verifiche, come indicato in [AGENTS.md](AGENTS.md).
 
 `make test` compila e verifica Go. React e ReactDOM 17.0.2 UMD sono inclusi con licenza MIT in cmd/vicevault/public. Il bundle è già pronto. Per ricompilare dopo modifiche TSX eseguire `cd web && npm install && npm run build` con Node e accesso al registro npm. esbuild traspila senza controllo statico completo dei tipi. Nessuna dipendenza npm a runtime. Con Node 22.18 o successivo eseguire `node web/frames.test.mjs` per i test della modalità Scatti.
 
