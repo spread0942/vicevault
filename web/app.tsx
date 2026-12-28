@@ -1,14 +1,19 @@
+import {Discover,History,HistorySettings,usePlayback} from './discover'
+import {VideoWall} from './wall'
+import {Roulette} from './rotation'
+import {SaveMoment,Moments} from './moments'
+import {Explore} from './explore'
 import {Drawing} from './drawing'
 import {Modal,Shots} from './shots'
 type Item=Record<string,string>
 const {useState:S,useEffect:E}=React
-const names={home:['Home','Home'],videos:['Tutti i video','All videos'],subjects:['Soggetti','Subjects'],tags:['Tag','Tags'],likes:['Preferiti','Favorites'],dislikes:['Non mi piace','Disliked'],libraries:['Librerie','Libraries']}
+const names={home:['Home','Home'],explore:['Esplora','Explore'],roulette:['Roulette','Roulette'],wall:['Video Wall','Video Wall'],videos:['Tutti i video','All videos'],subjects:['Soggetti','Subjects'],tags:['Tag','Tags'],likes:['Preferiti','Favorites'],moments:['Momenti','Moments'],dislikes:['Non mi piace','Disliked'],libraries:['Librerie','Libraries']}
 const paths={
- home:'M3 11 12 3 21 11V21H15V14H9V21H3Z',videos:'M2 5H22V19H2Z M10 9L15 12 10 15Z',subjects:'M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8 M4 21Q4 14 12 14T20 21',tags:'M3 3H12L22 13 13 22 3 12Z M8 8h.1',likes:'M12 21 3 12C-2 5 7 0 12 7C17 0 26 5 21 12Z',dislikes:'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12 M6 6L18 18',libraries:'M3 16 6 4H18L21 16V20H3Z M3 14H21 M16 17H17',privacy:'M2 12Q12 -3 22 12Q12 27 2 12 M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12 M3 3L21 21',search:'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15L21 21',menu:'M3 6H21 M3 12H21 M3 18H21'}
+ wall:'M2 3H10V11H2ZM14 3H22V11H14ZM2 15H10V21H2ZM14 15H22V21H14Z',roulette:'M3 6H6C11 6 13 18 18 18H22M18 14L22 18L18 22M3 18H6C11 18 13 6 18 6H22M18 2L22 6L18 10',moments:'M6 3H18V21L12 17L6 21Z M10 7L14 10L10 13Z',explore:'M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2Z M16 8L13 13L8 16L11 11Z',home:'M3 11 12 3 21 11V21H15V14H9V21H3Z',videos:'M2 5H22V19H2Z M10 9L15 12 10 15Z',subjects:'M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8 M4 21Q4 14 12 14T20 21',tags:'M3 3H12L22 13 13 22 3 12Z M8 8h.1',likes:'M12 21 3 12C-2 5 7 0 12 7C17 0 26 5 21 12Z',dislikes:'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12 M6 6L18 18',libraries:'M3 16 6 4H18L21 16V20H3Z M3 14H21 M16 17H17',privacy:'M2 12Q12 -3 22 12Q12 27 2 12 M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12 M3 3L21 21',search:'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15L21 21',menu:'M3 6H21 M3 12H21 M3 18H21'}
 function I({n}:{n:string}){return <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={paths[n]}/></svg>}
 function Brand(){return <strong><img src="vault.svg" alt=""/>VICE<span>VAULT</span></strong>}
 async function api(action:string,body:object={}){
- const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Vault':'1'},body:JSON.stringify(body)})
+ const r=await fetch('/api/'+action,{keepalive:action==='progress',method:'POST',headers:{'Content-Type':'application/json','X-Vault':'1'},body:JSON.stringify(body)})
  if(!r.ok)throw Error(String(r.status))
  return r.json()
 }
@@ -68,14 +73,17 @@ function Timeline({player,src,duration,position,t}){
  </div>
 }
 
-function VideoPlayer({id,t,startTime=0,catalog=false,startShots=false,close=undefined}){
+function VideoPlayer({id,t,startTime=0,catalog=false,startShots=false,close=undefined,rotation=null,startMuted=false}){
  const [shots,enable]=S(startShots)
  const [failed,setFailed]=S(false),[playing,play]=S(false),[duration,length]=S(0),[position,seek]=S(0)
- const [volume,level]=S(1),[muted,mute]=S(false),[full,expand]=S(false)
- const player=React.useRef(null),box=React.useRef(null)
+ const [volume,level]=S(1),[muted,mute]=S(startMuted),[full,expand]=S(false)
+ const local=React.useRef(null),box=React.useRef(null)
+ const player=rotation?.player||local
+ usePlayback(player,id,api,!!rotation&&!rotation.held)
  const src=(catalog?'/api/source?id=':'/api/play?id=')+id
  React.useLayoutEffect(()=>{
-   if(catalog&&!startShots){
+   if(startMuted)player.current.muted=true
+   if(catalog&&!startShots&&!rotation){
      player.current.play().catch(e=>{
        if(!['AbortError','NotAllowedError'].includes(e.name))setFailed(true)
      })
@@ -88,12 +96,12 @@ function VideoPlayer({id,t,startTime=0,catalog=false,startShots=false,close=unde
    document.addEventListener('fullscreenchange',changed)
    return()=>{
      document.removeEventListener('fullscreenchange',changed)
-     video.pause();video.removeAttribute('src');video.load()
+     if(!rotation){video.pause();video.removeAttribute('src');video.load()}
    }
  },[])
  function toggle(){
    const v=player.current
-   if(v.paused)v.play().catch(e=>{if(e.name!=='AbortError')setFailed(true)})
+   if(v.paused)v.play().catch(e=>{if(e.name!=='AbortError'&&!rotation)setFailed(true)})
    else v.pause()
  }
  function fullscreen(){
@@ -101,22 +109,48 @@ function VideoPlayer({id,t,startTime=0,catalog=false,startShots=false,close=unde
    else if(document.fullscreenEnabled)box.current.requestFullscreen()
    else player.current.webkitEnterFullscreen?.()
  }
+ const burstButton=React.useRef(null)
+ const canCapture=!failed&&(!rotation||rotation.ready&&rotation.held)
+ function photograph(){
+   const video=player.current
+   video.pause()
+   const at=video.currentTime
+   if(document.fullscreenElement===box.current)document.exitFullscreen()
+   enable({at})
+ }
+ E(()=>{
+   if(!canCapture||!duration)return
+   const shortcut=e=>{
+     if(e.key.toLowerCase()!=='f'||e.repeat||e.ctrlKey||e.altKey||e.metaKey)return
+     if(e.target.closest?.('input:not([type=range]),textarea,select,[contenteditable]'))return
+     const dialogs=document.querySelectorAll('dialog[open]')
+     if(dialogs.length&&!dialogs[dialogs.length-1].contains(box.current))return
+     e.preventDefault()
+     if(shots){
+       if(document.fullscreenElement===box.current)document.exitFullscreen()
+       burstButton.current?.click()
+     }else photograph()
+   }
+   window.addEventListener('keydown',shortcut)
+   return()=>window.removeEventListener('keydown',shortcut)
+ },[shots,canCapture,duration])
  const action=playing?t('Pausa','Pause'):t('Riproduci','Play')
  const audio=muted||!volume?t('Attiva audio','Unmute'):t('Disattiva audio','Mute')
  return <div className="daily-player" ref={box}>
-   <video ref={player} src={src} controls={!custom} playsInline preload="metadata"
+   {rotation&&!shots&&rotation.controls}
+   <video ref={player} hidden={rotation&&!rotation.ready} src={rotation?undefined:src} controls={!custom} playsInline preload={rotation?"auto":"metadata"}
      onClick={custom?toggle:undefined} onDoubleClick={custom?fullscreen:undefined}
      onPlay={()=>play(true)} onPause={()=>play(false)}
      onDurationChange={e=>length(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0)}
      onTimeUpdate={e=>seek(e.currentTarget.currentTime)}
      onVolumeChange={e=>{level(e.currentTarget.volume);mute(e.currentTarget.muted)}}
-     onError={()=>setFailed(true)} onLoadedMetadata={e=>{
+     onError={()=>{if(!rotation)setFailed(true)}} onLoadedMetadata={e=>{
        const video=e.currentTarget
        if(startTime>0)video.currentTime=startTime
        setFailed(false)
      }}
      aria-label={catalog?'Video':t('Video del giorno','Video of the day')}/>
-   {custom&&<div className="play-controls">
+   {custom&&(!rotation||rotation.ready)&&<div className="play-controls">
      <Timeline player={player} src={src} duration={duration} position={position} t={t}/>
      <button title={action} aria-label={action} onClick={toggle}>{playing?'Ⅱ':'▶'}</button>
      <time>{timestamp(position)} / {timestamp(duration)}</time>
@@ -128,8 +162,11 @@ function VideoPlayer({id,t,startTime=0,catalog=false,startShots=false,close=unde
        onChange={e=>{player.current.volume=+e.target.value;player.current.muted=false}}/>
      <button aria-label={full?t('Esci da schermo intero','Exit fullscreen'):t('Schermo intero','Fullscreen')} onClick={fullscreen}>⛶</button>
    </div>}
-   {!failed&&(shots?<Shots src={src} duration={duration} player={player} t={t} close={close||(()=>enable(false))}/>:
-     <button className="capture" onClick={()=>enable(true)}>▣ {t('Modalità Scatti','Frame capture')}</button>)}
+   {!failed&&(!rotation||rotation.ready)&&(shots?<Shots burstButton={burstButton} initialBurst={shots.at} src={src} duration={duration} player={player} t={t} close={close||(()=>enable(false))}/>:
+     <div className="player-actions">
+       <SaveMoment player={player} id={id} api={api} t={t} timestamp={timestamp}/>
+       {canCapture&&<button className="capture" disabled={!duration} aria-keyshortcuts="F" onClick={photograph}>▣ {t('Fotografo','Photographer')} <kbd>F</kbd></button>}
+       {canCapture&&<button className="capture open-shots" onClick={()=>enable(true)}>▣ {t('Modalità Scatti','Frame capture')}</button>}</div>)}
    {failed&&<p role="alert">{t('File non disponibile o formato non supportato dal browser. Prova un altro video.','File unavailable or unsupported by your browser. Try another video.')}</p>}
  </div>
 }
@@ -168,11 +205,31 @@ function App(){
    loadDaily()
    return()=>{alive=false;clearTimeout(timer)}
  },[q.view,privacy,rev,state?.busy])
+ E(()=>{
+   const failed=()=>error(t('Salvataggio della cronologia non riuscito.','Could not save playback history.'))
+   window.addEventListener('playback-error',failed)
+   return()=>window.removeEventListener('playback-error',failed)
+ },[lang])
  const refresh=()=>reload(n=>n+1)
  function go(view:string,extra={}){inspect(null);query({...initial,view,...extra});items([]);toggle(false);error('')}
  const update=(patch:object)=>query({...q,page:0,...patch})
  function fail(e:Error){error(t('Operazione non riuscita. Controlla i dati o riprova tra poco.','Request failed. Check your input or retry shortly.'))}
- async function act(action:string,body={}){try{error('');await api(action,body);refresh()}catch(e){fail(e)}}
+ async function act(action:string,body={}){
+   try{
+     error('')
+     await api(action,body)
+     refresh()
+     if(action==='history'||action==='clearHistory')channel.current?.postMessage('history')
+   }catch(e){fail(e)}
+ }
+ const channel=React.useRef(null)
+ E(()=>{
+   if(!window.BroadcastChannel)return
+   const updates=new BroadcastChannel('vicevault-settings')
+   channel.current=updates
+   updates.onmessage=event=>{if(event.data==='history')refresh()}
+   return()=>updates.close()
+ },[])
  E(()=>{
  const key=(e:KeyboardEvent)=>{if(e.altKey&&e.code==='KeyP'){e.preventDefault();inspect(null);draw(null);hide(v=>!v)}}
  window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key)},[])
@@ -181,7 +238,12 @@ function App(){
  let alive=true,timer
  async function sync(){try{const s=await api('state');if(!alive)return;set(s);if(s.busy)timer=setTimeout(sync,1000)}catch(e){if(alive)fail(e)}}
  sync();return()=>{alive=false;clearTimeout(timer)}},[rev])
- E(()=>{if(privacy||q.view==='libraries')return
+ E(()=>{
+   if(q.view!=='moments')return
+   window.addEventListener('moment-saved',refresh)
+   return()=>window.removeEventListener('moment-saved',refresh)
+ },[q.view])
+ E(()=>{if(privacy||q.view==='wall'||q.view==='roulette'||q.view==='explore'||q.view==='libraries')return
  let alive=true;const id=setTimeout(()=>api('list',q).then(data=>{if(alive)items(data)}).catch(e=>{if(alive)fail(e)}),150)
  return()=>{alive=false;clearTimeout(id)}},[q,rev,privacy,state?.busy])
  const language=<button onClick={()=>setLang(1-lang)}>{lang?'IT':'EN'}</button>
@@ -189,15 +251,15 @@ function App(){
  const v=q.view,libs=state?.libraries||[],stats=state?.stats
  if(privacy)return <main className="privacy"><section><Brand/><h1>Privacy Mode</h1><p>{t('Protezione visiva. Il catalogo resta accessibile.','Visual protection. The catalog remains accessible.')}</p><button className="hot" onClick={()=>hide(false)}>{t('Mostra catalogo','Show catalog')} · Alt P</button></section></main>
  const manage=<button className="hot" onClick={()=>go('libraries')}><I n="libraries"/>{t('Gestisci librerie','Manage libraries')}</button>
- return <div className="shell">
+ return <History.Provider value={state?.history}><div className="shell">
  {drawing&&<Drawing Player={VideoPlayer} initial={drawing.source} close={()=>draw(null)} api={api} t={t}/>}
  {studio&&<Modal label={studio.name} close={()=>inspect(null)}>
    <div className="shot-row"><h3>{studio.name}</h3><button onClick={()=>inspect(null)}>× {t('Chiudi','Close')}</button></div>
-   <VideoPlayer key={studio.id} id={studio.id} t={t} catalog startShots={studio.startShots} close={studio.startShots?()=>inspect(null):undefined}/>
+   <VideoPlayer key={studio.id} id={studio.id} t={t} catalog startMuted={studio.startMuted} startTime={studio.time} startShots={studio.startShots} close={studio.startShots?()=>inspect(null):undefined}/>
  </Modal>}
- <aside className={menu?'open':''}><Brand/><small>{t('ESPLORA','EXPLORE')}</small>{Object.keys(names).map((n,i)=><React.Fragment key={n}>{i===4&&<small>{t('PERSONALE','PERSONAL')}</small>}<button className={v===n?'on':''} onClick={()=>go(n)}><I n={n}/>{names[n][lang]}</button></React.Fragment>)}<button onClick={()=>poses()}>✎ {t('Disegnatore','Drawing mode')}</button><footer>● LOCAL ONLY<br/>127.0.0.1</footer></aside>
+ <aside className={menu?'open':''}><Brand/><small>{t('CATALOGO','CATALOG')}</small>{Object.keys(names).map(n=><React.Fragment key={n}>{n==='likes'&&<small>{t('PERSONALE','PERSONAL')}</small>}<button className={v===n?'on':''} onClick={()=>go(n)}><I n={n}/>{names[n][lang]}</button></React.Fragment>)}<button onClick={()=>poses()}>✎ {t('Disegnatore','Drawing mode')}</button><footer>● LOCAL ONLY<br/>127.0.0.1</footer></aside>
  <main><header><button className="mobile" aria-label="Menu" onClick={()=>toggle(!menu)}><I n="menu"/></button>
- <label className="search"><I n="search"/><input type="search" value={q.search} placeholder={t('Cerca video, soggetti, tag…','Search videos, subjects, tags…')} onChange={e=>{const search=e.target.value;if(v==='home'||v==='libraries')go('videos',{search});else update({search})}}/></label>
+ <label className="search"><I n="search"/><input type="search" value={q.search} placeholder={t('Cerca video, soggetti, tag…','Search videos, subjects, tags…')} onChange={e=>{const search=e.target.value;if(v==='home'||v==='wall'||v==='roulette'||v==='explore'||v==='libraries')go('videos',{search});else update({search})}}/></label>
  {language}<button title="Privacy Mode · Alt P" aria-label="Privacy Mode" onClick={()=>hide(true)}><I n="privacy"/></button></header>
  <article>{alert}{state?.busy&&<p role="status">{t('Scansione in corso…','Scanning…')}</p>}
  {v==='home'&&<section className="hero"><div className="dial"><img src="vault.svg" alt=""/></div><small>VICEVAULT &nbsp; / &nbsp; 01</small><h1>{t('Il tuo archivio','Your archive')}<em>.</em></h1><p>{stats?.total||0} video · {size(stats?.bytes||'0')} · {stats?.likes||0} {t('preferiti','favorites')}</p>{manage}</section>}
@@ -209,16 +271,26 @@ function App(){
    {daily.another&&<button className="hot" disabled={changing||state?.busy} onClick={shuffle}>↻ {t('Mostra un altro','Show another')}</button>}
    {!studio&&<VideoPlayer key={daily.id} id={daily.id} t={t}/>}
  </section>}
+ {v==='home'&&<Discover api={api} t={t} open={openStudio} go={go} history={state?.history} rev={rev} busy={state?.busy} timestamp={timestamp} Cover={SubjectCover}/>}
  <div className="line"><h2>{v==='home'?t('Aggiunti di recente','Recently added'):q.tag||q.subject||names[v][lang]}</h2>
  {v==='home'?<button onClick={()=>go('videos')}>{t('Vedi tutti','View all')} →</button>:['videos','likes','dislikes'].includes(v)&&<select aria-label="Sort" value={q.sort} onChange={e=>update({sort:e.target.value})}><option value="">{t('Recenti','Recent')}</option><option value="name">A – Z</option><option value="size">{t('Dimensione','Size')}</option><option value="mtime">{t('Modifica','Modified')}</option></select>}</div>
  {(q.subject||q.tag)&&<button onClick={()=>go('videos')}>× {t('Rimuovi filtro','Clear filter')}</button>}
- {v==='libraries'?<>
+ {v==='wall'?<VideoWall api={api} t={t} open={openStudio} suspended={!!drawing||!!studio} manage={manage}/>:v==='roulette'?<Roulette suspended={!!drawing} Player={VideoPlayer} api={api} t={t} manage={manage}/>:v==='explore'?<Explore api={api} open={openStudio} t={t} timestamp={timestamp} paused={!!studio||!!drawing} manage={manage}/>:v==='libraries'?<>
+ <HistorySettings history={state?.history} t={t} act={act}/>
  <section className="box"><h3>{t('Directory autorizzate','Authorized directories')}</h3><p>{t('Indica le directory all’avvio. Esempio','Specify directories at startup. Example')}</p><code>./start.sh "/mnt/disco1/video"</code>
  {state?.allowed.filter(path=>!libs.some(l=>l.path===path)).map(path=><div key={path} className="line"><b>{path}</b><button disabled={state.busy} className="hot" onClick={()=>act('add',{path})}>+ {t('Aggiungi','Add')}</button></div>)}</section>
- {libs.map(l=><section key={l.id} className="box"><h3>{l.path}</h3><p>{l.total} video · {l.status}</p><div className="line">{l.status==='offline'&&<button className="hot" disabled={state.busy} onClick={()=>confirm(t('Confermi che è la stessa libreria? I file con lo stesso percorso erediteranno tag e preferenze.','Confirm this is the same library. Files at matching paths will inherit tags and ratings.')+'\n'+l.path)&&act('reconnect',{id:l.id,path:l.path})}>{t('Ricollega','Reconnect')}</button>}<button disabled={state.busy} onClick={()=>act('scan',{id:l.id})}>{t('Riscansiona','Rescan')}</button><button disabled={state.busy} onClick={()=>confirm(t('Rimuovere libreria e preferenze dal catalogo? I file restano sul disco.','Remove library and preferences from catalog? Files stay on disk.'))&&act('remove',{id:l.id})}>{t('Rimuovi dal catalogo','Remove from catalog')}</button></div></section>)}
+ {libs.map(l=><section key={l.id} className="box"><h3>{l.path}</h3><p>{l.total} video · {l.status}</p><div className="line">{l.status==='offline'&&<button className="hot" disabled={state.busy} onClick={()=>confirm(t('Confermi che è la stessa libreria? I file con lo stesso percorso erediteranno tag e preferenze.','Confirm this is the same library. Files at matching paths will inherit tags and ratings.')+'\n'+l.path)&&act('reconnect',{id:l.id,path:l.path})}>{t('Ricollega','Reconnect')}</button>}<button disabled={state.busy} onClick={()=>act('scan',{id:l.id})}>{t('Riscansiona','Rescan')}</button><button disabled={state.busy} onClick={()=>confirm(t('Rimuovere libreria, preferenze e momenti dal catalogo? I file restano sul disco.','Remove library, preferences and saved moments from catalog? Files stay on disk.'))&&act('remove',{id:l.id})}>{t('Rimuovi dal catalogo','Remove from catalog')}</button></div></section>)}
  <label><input type="checkbox" defaultChecked={localStorage.privacy==='1'} onChange={e=>localStorage.privacy=e.target.checked?'1':'0'}/> Privacy Mode {t('all’apertura','at startup')}</label></>:<>
- {!rows.length&&<section className="empty"><I n="videos"/><h3>{libs.length?t('Nessun risultato','No results'):t('La cassaforte è vuota','The vault is empty')}</h3>{!libs.length&&manage}</section>}
- <div className="grid">{rows.slice(0,v==='home'?8:36).map((r:Item,i:number)=>v==='tags'||v==='subjects'?<button key={i} className="group" onClick={()=>go('videos',v==='tags'?{tag:r.name}:{subject:r.name,library:r.library})}>{v==='subjects'?<SubjectCover key={r.cover} id={r.cover}/>:<I n={v}/>}<b>{r.name}</b> {r.total}<small>{r.path}</small></button>:
+ {!rows.length&&<section className="empty"><I n="videos"/><h3>{v==='moments'&&!q.search?t('Usa ★ Salva momento nel lettore per ritrovare qui le tue scene.','Use ★ Save moment in the player to find your scenes here.'):libs.length?t('Nessun risultato','No results'):t('La cassaforte è vuota','The vault is empty')}</h3>{!libs.length&&manage}</section>}
+ {v==='moments'?<Moments rows={rows} t={t} canPlay={canPlay} open={openStudio} timestamp={timestamp} paused={!!studio||!!drawing}
+   remove={async row=>{
+     if(!confirm(t('Rimuovere il momento salvato?','Remove this saved moment?')))return
+     try{
+       await api('removeMoment',{id:row.moment})
+       if(rows.length===1&&q.page>0)update({page:q.page-1})
+       else refresh()
+     }catch(e){fail(e)}
+   }}/>:<div className="grid">{rows.slice(0,v==='home'?8:36).map((r:Item,i:number)=>v==='tags'||v==='subjects'?<button key={i} className="group" onClick={()=>go('videos',v==='tags'?{tag:r.name}:{subject:r.name,library:r.library})}>{v==='subjects'?<SubjectCover key={r.cover} id={r.cover}/>:<I n={v}/>}<b>{r.name}</b> {r.total}<small>{r.path}</small></button>:
  <section className="card" key={r.id}>
  <button className="card-play" disabled={!canPlay(r)} aria-label={t('Riproduci ','Play ')+r.name} title={r.name} onClick={()=>openStudio(r)}>
    <span className={'cover c'+(+r.id%4)}><I n="videos"/><small>{canPlay(r)?r.name.split('.').pop():'OFFLINE'} · {size(r.bytes)}</small></span>
@@ -229,8 +301,8 @@ function App(){
  <button className="capture" disabled={!canPlay(r)} onClick={()=>poses(r)}>✎ {t('Disegnatore','Drawing mode')}</button>
  <div className="actions">{[1,-1].map(n=><button key={n} className={+r.rating===n?'on':''} title={names[n===1?'likes':'dislikes'][lang]} onClick={()=>act('rate',{id:r.id,rating:+r.rating===n?0:n})}><I n={n===1?'likes':'dislikes'}/></button>)}<button title="Tag" onClick={()=>{const s=prompt(t('Tag manuali separati da virgole','Comma-separated manual tags'),r.manual);if(s!==null)act('tags',{id:r.id,tags:s.split(',')})}}><I n="tags"/> +</button></div>
  {[r.manual,r.auto].map((s,k)=>s&&s.split(',').map(tag=><button className={'tag t'+k} key={k+tag} onClick={()=>go('videos',{tag})}>{k?'#':'+'}{tag}</button>))}
- </section>)}</div>
+ </section>)}</div>}
  {v!=='home'&&(q.page>0||rows.length>36)&&<div className="line"><button disabled={!q.page} onClick={()=>update({page:q.page-1})}>←</button>{q.page+1}<button disabled={rows.length<=36} onClick={()=>update({page:q.page+1})}>→</button></div>}</>}
- </article></main></div>
+ </article></main></div></History.Provider>
 }
 ReactDOM.render(<App/>,document.getElementById('root'))

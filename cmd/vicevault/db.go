@@ -61,6 +61,11 @@ func openDB(path string) *database {
 		panic("unsupported schema")
 	}
 	d.q("CREATE TABLE IF NOT EXISTS daily_pick(slot INTEGER PRIMARY KEY CHECK(slot=1),day TEXT NOT NULL,video INTEGER NOT NULL REFERENCES videos ON DELETE CASCADE)")
+	d.q(`CREATE TABLE IF NOT EXISTS moments(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		video INTEGER NOT NULL REFERENCES videos ON DELETE CASCADE,
+		ms INTEGER NOT NULL CHECK(ms>=0), UNIQUE(video,ms))`)
+	d.initHistory()
 	return d
 }
 func (d *database) close() { C.sqlite3_close(d.conn) }

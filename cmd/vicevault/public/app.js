@@ -1,4 +1,116 @@
 (() => {
+  // history.ts
+  function trackPlayback(video, save) {
+    let playing = false, last = 0, dirty = false;
+    function start() {
+      playing = true;
+      dirty = true;
+      last = performance.now();
+    }
+    function write(final) {
+      if (!dirty || video.seeking || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      const duration = Math.round(video.duration * 1e3);
+      if (!duration) return;
+      const ms = video.ended ? duration : Math.min(duration, Math.max(0, Math.round(video.currentTime * 1e3)));
+      dirty = false;
+      save({ ms, duration }, final);
+    }
+    function update() {
+      if (!playing || video.seeking) return;
+      dirty = true;
+      const now = performance.now();
+      if (now - last >= 1e4) {
+        last = now;
+        write(false);
+      }
+    }
+    function finish() {
+      if (!playing) return;
+      playing = false;
+      dirty = true;
+      write(true);
+    }
+    function flush() {
+      if (playing) write(true);
+    }
+    const events = { playing: start, timeupdate: update, pause: finish, ended: finish };
+    for (const [event, callback] of Object.entries(events)) video.addEventListener(event, callback);
+    window.addEventListener("pagehide", flush);
+    if (!video.paused && video.readyState >= 3) start();
+    return () => {
+      finish();
+      for (const [event, callback] of Object.entries(events)) video.removeEventListener(event, callback);
+      window.removeEventListener("pagehide", flush);
+    };
+  }
+
+  // discover.tsx
+  var { useState: S, useEffect: E } = React;
+  var History = React.createContext(null);
+  function usePlayback(player, id, api2, automatic) {
+    const history = React.useContext(History);
+    React.useLayoutEffect(() => {
+      if (automatic || !id || history?.enabled !== "1") return;
+      let pending = Promise.resolve();
+      return trackPlayback(player.current, (point, final) => {
+        pending = pending.then(() => api2("progress", { id, revision: history.revision, ...point })).then((saved) => {
+          if (saved && final) window.dispatchEvent(new Event("playback-saved"));
+        }).catch(() => window.dispatchEvent(new Event("playback-error")));
+      });
+    }, [id, automatic, history?.enabled, history?.revision]);
+  }
+  function HistorySettings({ history, t, act }) {
+    if (!history) return null;
+    const enabled = history.enabled === "1";
+    return /* @__PURE__ */ React.createElement("section", { className: "box" }, /* @__PURE__ */ React.createElement("h3", null, t("Cronologia di visione", "Viewing history")), /* @__PURE__ */ React.createElement("p", null, t("Il catalogo conserva sul PC l\u2019ultima posizione, la durata e la data per ogni video. Chi usa questo catalogo pu\xF2 vederle. Disattivando la cronologia nascondi le sezioni personali e interrompi i salvataggi.", "The catalog stores the last position, duration and date for each video on this PC. Anyone using this catalog can see them. Turning history off hides personalized sections and stops recording.")), /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: enabled, onChange: () => act("history", { enabled: !enabled }) }), " ", t("Registra le visualizzazioni", "Record playback")), /* @__PURE__ */ React.createElement("button", { onClick: () => {
+      if (confirm(t("Cancellare tutta la cronologia del catalogo? Momenti e preferiti resteranno salvati.", "Clear viewing history for the entire catalog? Saved moments and favorites will remain."))) act("clearHistory");
+    } }, t("Cancella cronologia", "Clear history"))));
+  }
+  function Discover({ api: api2, t, open, go, history, rev, busy, timestamp: timestamp2, Cover }) {
+    const [data, set] = S(null), [round, shuffle] = S(0), [failed, fail] = S(false);
+    const enabled = history?.enabled === "1";
+    E(() => {
+      if (busy || !history) return;
+      let alive = true, seq = 0, timer;
+      async function load(keep = false) {
+        const request = ++seq;
+        try {
+          const result = await api2("discover");
+          if (!alive || seq !== request) return;
+          fail(false);
+          set((old) => keep && old ? { ...result, random: old.random } : result);
+        } catch {
+          if (alive && seq === request) fail(true);
+        }
+      }
+      function daily() {
+        load();
+        const midnight = /* @__PURE__ */ new Date();
+        midnight.setHours(24, 0, 0, 0);
+        timer = setTimeout(daily, midnight.getTime() - Date.now() + 100);
+      }
+      daily();
+      const changed = () => load(true);
+      window.addEventListener("playback-saved", changed);
+      return () => {
+        alive = false;
+        clearTimeout(timer);
+        window.removeEventListener("playback-saved", changed);
+      };
+    }, [rev, round, busy, history?.revision]);
+    const retry = () => shuffle((n) => n + 1);
+    if (failed) return /* @__PURE__ */ React.createElement("button", { onClick: retry }, t("Suggerimenti non disponibili. Riprova", "Suggestions unavailable. Retry"));
+    if (!data?.random?.length) return null;
+    const subject = data.subject;
+    function shelf(key, title) {
+      const rows = data[key] || [];
+      if (!rows.length) return null;
+      const resume = key === "resume";
+      return /* @__PURE__ */ React.createElement("section", { className: "shelf" }, /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("h2", null, title), key === "random" && /* @__PURE__ */ React.createElement("button", { onClick: retry }, "\u21BB ", t("Rimescola", "Shuffle"))), /* @__PURE__ */ React.createElement("div", { className: "shelf-list" }, rows.map((r, i) => /* @__PURE__ */ React.createElement("button", { key: r.id, title: r.name, onClick: () => open({ ...r, time: resume ? +r.ms / 1e3 : 0 }) }, /* @__PURE__ */ React.createElement("span", { className: "cover c" + i % 4 }, "\u25B6"), /* @__PURE__ */ React.createElement("b", null, r.name), resume ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { max: +r.duration, value: +r.ms }), /* @__PURE__ */ React.createElement("span", null, timestamp2(+r.ms / 1e3), " / ", timestamp2(+r.duration / 1e3))) : /* @__PURE__ */ React.createElement("span", null, r.watched ? new Date(+r.watched * 1e3).toLocaleDateString(t("it", "en")) : r.subject)))));
+    }
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, enabled && shelf("resume", t("Continua a guardare", "Continue watching")), subject && /* @__PURE__ */ React.createElement("button", { className: "subject-day", onClick: () => go("videos", { subject: subject.subject, library: subject.library }) }, /* @__PURE__ */ React.createElement(Cover, { key: subject.cover, id: subject.cover }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("small", null, t("Soggetto del giorno", "Subject of the day")), /* @__PURE__ */ React.createElement("b", null, subject.subject), subject.total, " video")), shelf("random", t("Dieci video casuali", "Ten random videos")), enabled && shelf("unseen", t("Mai guardati", "Never watched")), enabled && shelf("forgotten", t("Dimenticati da tempo", "Long forgotten")), enabled && shelf("favorites", t("Preferiti che non guardi da mesi", "Favorites you haven\u2019t watched in months")), /* @__PURE__ */ React.createElement("div", { className: "line history-note" }, /* @__PURE__ */ React.createElement("span", null, enabled ? t("Cronologia attiva per questo catalogo.", "History is on for this catalog.") : t("Attiva la cronologia per riprendere i video e scoprire quelli mai guardati.", "Enable history to resume videos and discover unwatched ones.")), /* @__PURE__ */ React.createElement("button", { onClick: () => go("libraries") }, t("Gestisci cronologia", "Manage history"), " \u2192")));
+  }
+
   // frames.ts
   var limit = 120;
   function seconds(value) {
@@ -174,6 +286,33 @@
   function candidates(time, start, end) {
     return [time, ...[time - 0.15, time + 0.15].filter((t) => t >= start && t < end)];
   }
+  function burstTimes(center2, duration) {
+    if (!Number.isFinite(center2) || !Number.isFinite(duration) || duration <= 0 || center2 < 0 || center2 > duration) return [];
+    const at = center2 === duration ? Math.max(0, duration - 1e-3) : center2;
+    const times = [];
+    for (let offset = -5; offset <= 5; offset++) {
+      const time = at + offset / 10;
+      if (time >= 0 && time < duration) times.push(time);
+    }
+    return times;
+  }
+  function rankBurst(frames, center2) {
+    const ranked = [...frames].sort((a, b) => b.score - a.score || Math.abs(a.time - center2) - Math.abs(b.time - center2));
+    const picks = ranked.slice(0, 3);
+    return frames.map((frame) => {
+      const rank = picks.indexOf(frame) + 1;
+      return { ...frame, rank, selected: rank > 0 };
+    });
+  }
+  function measureDetail(video) {
+    const ratio = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+    const w = Math.max(1, Math.round(video.videoWidth * ratio)), h = Math.max(1, Math.round(video.videoHeight * ratio));
+    const ctx = surface(w, h);
+    return () => {
+      ctx.drawImage(video, 0, 0, w, h);
+      return detail(ctx.getImageData(0, 0, w, h).data, w, h);
+    };
+  }
   async function seekShot(video, times, signal) {
     async function seek(time) {
       signal.throwIfAborted();
@@ -185,14 +324,11 @@
     }
     let best = times[0];
     if (times.length > 1) {
-      const ratio = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-      const w = Math.max(1, Math.round(video.videoWidth * ratio)), h = Math.max(1, Math.round(video.videoHeight * ratio));
-      const ctx = surface(w, h);
+      const measure = measureDetail(video);
       let score = -1;
       for (const time of times) {
         await seek(time);
-        ctx.drawImage(video, 0, 0, w, h);
-        const value = detail(ctx.getImageData(0, 0, w, h).data, w, h);
+        const value = measure();
         if (value > score) {
           best = time;
           score = value;
@@ -202,7 +338,7 @@
     await seek(best);
     return best;
   }
-  async function loadPose(video, sources, signal) {
+  async function loadPose(video, sources, signal, at, pick) {
     for (const source of sources) {
       signal.throwIfAborted();
       try {
@@ -213,7 +349,8 @@
           await ready;
         }
         if (!Number.isFinite(video.duration) || video.duration <= 0 || !video.videoWidth) continue;
-        const time = Math.random() * Math.max(0, video.duration - 0.05);
+        const time = at ?? pick?.(video.duration) ?? Math.random() * Math.max(0, video.duration - 0.05);
+        if (time < 0 || time >= video.duration) continue;
         if (time !== video.currentTime) {
           video.currentTime = time;
           await waitVideo(video, "seeked", signal);
@@ -226,8 +363,8 @@
     }
     throw new Error("No playable video");
   }
-  function poseQueue(videos, sources, show, status) {
-    let active = -1, previous = "", pending = null, waiting = false, closed = false;
+  function poseQueue(videos, sources, show, status, maxPoses = Infinity) {
+    let presented = 0, active = -1, previous = "", pending = null, waiting = false, closed = false;
     function prepare() {
       const slot = active === 0 ? 1 : 0;
       const controller = new AbortController();
@@ -256,11 +393,12 @@
       }
       active = task.slot;
       previous = task.result.id;
+      presented++;
       show(active, task.result);
-      if (!closed) prepare();
+      if (!closed && presented < maxPoses) prepare();
     }
     function next() {
-      if (closed) return;
+      if (closed || presented >= maxPoses) return;
       if (waiting) {
         pending.controller.abort();
         pending = null;
@@ -283,15 +421,792 @@
     }
     return { next, close };
   }
+  async function* exploreFrames(video, sources, signal) {
+    const queue = [...sources];
+    for (let i = 0; i < 8; i++) {
+      const source = await loadPose(video, queue, signal);
+      signal.throwIfAborted();
+      yield { source, time: video.currentTime };
+      queue.splice(0, queue.indexOf(source) + 1);
+      queue.push(source);
+    }
+  }
+  function reviewPose(video, pose, status) {
+    const controller = new AbortController();
+    const report = (state) => {
+      if (!controller.signal.aborted) status(state);
+    };
+    loadPose(video, [pose], controller.signal, pose.time).then(
+      () => report("ready"),
+      () => report("error")
+    );
+    return () => {
+      controller.abort();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }
+
+  // wallPlayback.ts
+  function wallLoader(sources) {
+    let active = 0;
+    const pending = [];
+    const rejected = /* @__PURE__ */ new Set();
+    const assigned = /* @__PURE__ */ new Map();
+    function pump() {
+      while (active < 2 && pending.length) {
+        const job = pending.shift();
+        if (job.signal.aborted) continue;
+        active++;
+        run(job).finally(() => {
+          active--;
+          pump();
+        });
+      }
+    }
+    async function run({ video, index, signal, show }) {
+      const start = index % sources.length;
+      const candidates2 = sources.slice(start).concat(sources.slice(0, start));
+      assigned.delete(video);
+      while (!signal.aborted) {
+        const viable = candidates2.filter((source2) => !rejected.has(source2.id));
+        if (!viable.length) break;
+        const used = new Set(assigned.values());
+        const source = viable.find((candidate) => !used.has(candidate.id)) || viable[0];
+        assigned.set(video, source.id);
+        try {
+          await loadPose(video, [source], signal);
+        } catch {
+          if (signal.aborted) return;
+          assigned.delete(video);
+          rejected.add(source.id);
+          continue;
+        }
+        if (!signal.aborted) show(source);
+        return;
+      }
+      if (!signal.aborted) show(null);
+    }
+    return (video, index, show) => {
+      const controller = new AbortController();
+      assigned.set(video, sources[index % sources.length].id);
+      pending.push({ video, index, show, signal: controller.signal });
+      pump();
+      return () => {
+        assigned.delete(video);
+        controller.abort();
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      };
+    };
+  }
+  function qualitySample(videos) {
+    return videos.map((v) => {
+      const quality = v.getVideoPlaybackQuality?.();
+      return {
+        frames: quality?.totalVideoFrames,
+        dropped: quality?.droppedVideoFrames,
+        time: v.currentTime,
+        playing: !v.paused && v.readyState >= 2
+      };
+    });
+  }
+  function smoothPlayback(before, after, paints, ms) {
+    if (!before.length || before.length !== after.length || ms < 2500 || paints * 1e3 / ms < 24) return false;
+    return after.every((v, i) => {
+      if (!v.playing) return false;
+      const frames = v.frames - before[i].frames, dropped = v.dropped - before[i].dropped;
+      if (Number.isFinite(frames) && Number.isFinite(dropped))
+        return frames >= ms / 200 && dropped >= 0 && dropped <= frames * 0.08;
+      return v.time - before[i].time >= ms / 1e3 * 0.85;
+    });
+  }
+
+  // wall.tsx
+  var { useState: S2, useEffect: E2, useRef: R } = React;
+  function Tile({ index, load, paused, open, t }) {
+    const ref = R(null);
+    const [clip, show] = S2(void 0), [blocked, block] = S2(false);
+    E2(() => load(ref.current, index, show), [load, index]);
+    E2(() => {
+      const video = ref.current;
+      if (!clip || paused) {
+        video.pause();
+        return;
+      }
+      let alive = true;
+      video.muted = true;
+      video.play().then(() => {
+        if (alive) block(false);
+      }).catch(() => {
+        if (alive) block(true);
+      });
+      return () => {
+        alive = false;
+        video.pause();
+      };
+    }, [clip, paused]);
+    function select() {
+      const video = ref.current;
+      if (blocked) {
+        video.play().then(() => block(false)).catch(() => show(null));
+        return;
+      }
+      open({ ...clip, time: video.currentTime, startMuted: true });
+    }
+    const label = clip ? clip.name : clip === null ? t("Non disponibile", "Unavailable") : t("Caricamento\u2026", "Loading\u2026");
+    return /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        className: "wall-tile",
+        disabled: !clip,
+        title: label,
+        onClick: select,
+        "data-state": blocked || clip === null ? "failed" : clip ? "ready" : "loading"
+      },
+      /* @__PURE__ */ React.createElement(
+        "video",
+        {
+          ref,
+          muted: true,
+          playsInline: true,
+          loop: true,
+          preload: "auto",
+          disablePictureInPicture: true,
+          onError: () => {
+            if (clip) show(null);
+          },
+          "aria-hidden": "true"
+        }
+      ),
+      /* @__PURE__ */ React.createElement("span", null, blocked ? t("\u25B6 Riproduci", "\u25B6 Play") : label)
+    );
+  }
+  function Grid({ sources, t, open, suspended, shuffle }) {
+    const grid = R(null);
+    const load = React.useMemo(() => wallLoader(sources), [sources]);
+    const [size2, resize] = S2(4), [stopped, stop] = S2(false), [hidden, hide] = S2(document.hidden);
+    const [health, report] = S2("checking"), [reduced, warn] = S2(false);
+    const paused = suspended || stopped || hidden;
+    E2(() => {
+      const visibility = () => hide(document.hidden);
+      document.addEventListener("visibilitychange", visibility);
+      return () => document.removeEventListener("visibilitychange", visibility);
+    }, []);
+    function change(n, automatic = false) {
+      report("checking");
+      warn(automatic);
+      resize(n);
+    }
+    E2(() => {
+      if (paused) return;
+      report("checking");
+      let frame, paints = 0, start = 0, before = null, poor = 0;
+      const timeout = setTimeout(() => {
+        if (size2 > 4 && grid.current?.querySelector("[data-state=loading]")) change(size2 === 16 ? 9 : 4, true);
+      }, 2e4);
+      function result(ok) {
+        poor = ok ? 0 : poor + 1;
+        report(ok ? "smooth" : "slow");
+        if (size2 > 4 && poor >= 2) {
+          change(size2 === 16 ? 9 : 4, true);
+          return false;
+        }
+        return true;
+      }
+      function check(now) {
+        const root = grid.current;
+        if (!root || document.hidden) return;
+        if (!before) {
+          if (!root.querySelector("[data-state=loading]")) {
+            before = qualitySample(Array.from(root.querySelectorAll("video")));
+            start = now;
+            paints = 0;
+          }
+        } else if (now - start >= 3e3) {
+          const after = qualitySample(Array.from(root.querySelectorAll("video")));
+          if (!result(smoothPlayback(before, after, paints, now - start))) return;
+          before = null;
+        } else paints++;
+        frame = requestAnimationFrame(check);
+      }
+      frame = requestAnimationFrame(check);
+      return () => {
+        clearTimeout(timeout);
+        cancelAnimationFrame(frame);
+      };
+    }, [size2, paused]);
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "line wall-tools" }, /* @__PURE__ */ React.createElement("div", { className: "rotation-options", role: "group", "aria-label": t("Griglia", "Grid") }, [4, 9, 16].map((n) => /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        key: n,
+        "aria-pressed": size2 === n,
+        disabled: n > size2 && (paused || health !== "smooth" || n === 16 && size2 === 4),
+        onClick: () => {
+          if (n !== size2) change(n);
+        }
+      },
+      Math.sqrt(n),
+      " \xD7 ",
+      Math.sqrt(n)
+    ))), /* @__PURE__ */ React.createElement("button", { onClick: () => stop(!stopped) }, stopped ? t("\u25B6 Riprendi", "\u25B6 Resume") : t("\u2161 Pausa", "\u2161 Pause")), /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: shuffle }, "\u21BB ", t("Rimescola", "Shuffle"))), /* @__PURE__ */ React.createElement("div", { className: "wall wall-" + size2, ref: grid }, Array.from({ length: size2 }, (_, index) => /* @__PURE__ */ React.createElement(Tile, { key: index, ...{ index, load, paused, open, t } }))), /* @__PURE__ */ React.createElement("p", { className: "wall-note", role: "status" }, reduced && t("Griglia ridotta per migliorare la fluidit\xE0. ", "Grid reduced for smoother playback. "), paused ? t("In pausa.", "Paused.") : health === "checking" ? t("Verifica della fluidit\xE0 in corso\u2026", "Checking playback\u2026") : health === "slow" ? t("Riproduzione irregolare. Le griglie pi\xF9 grandi restano disattivate.", "Uneven playback. Larger grids remain disabled.") : size2 < 16 ? t("Puoi aumentare la griglia.", "You can enlarge the grid.") : t("Riproduzione fluida.", "Smooth playback.")), /* @__PURE__ */ React.createElement("p", null, t("Scegli un video per aprirlo nel lettore.", "Select a video to open it in the player.")));
+  }
+  function VideoWall({ api: api2, t, open, suspended, manage }) {
+    const [round, shuffle] = S2(0), [sources, set] = S2(null);
+    E2(() => {
+      let alive = true;
+      api2("wall").then((rows) => {
+        if (alive) set(rows);
+      }).catch(() => {
+        if (alive) set(false);
+      });
+      return () => {
+        alive = false;
+      };
+    }, [round]);
+    const refresh = () => {
+      set(null);
+      shuffle((n) => n + 1);
+    };
+    if (sources === null) return /* @__PURE__ */ React.createElement("p", { role: "status" }, t("Caricamento\u2026", "Loading\u2026"));
+    if (!sources || !sources.length) return /* @__PURE__ */ React.createElement("section", { className: "empty" }, /* @__PURE__ */ React.createElement("h3", null, sources ? t("Nessun video disponibile", "No available videos") : t("Caricamento non riuscito", "Loading failed")), /* @__PURE__ */ React.createElement("button", { onClick: refresh }, t("Riprova", "Retry")), manage);
+    return /* @__PURE__ */ React.createElement(Grid, { ...{ sources, t, open, suspended }, shuffle: refresh });
+  }
+
+  // roulette.ts
+  function randomStart(duration, seconds2) {
+    return Math.random() * (duration > seconds2 ? duration - seconds2 : duration / 2);
+  }
+  function roulette(video, sources, seconds2, update) {
+    let active = null, clip = null, held = false, closed = false, ready = false;
+    let elapsed = 0, previous = 0, seeking = false, suspended = false;
+    function remaining() {
+      return Math.max(0, Math.ceil(seconds2 - elapsed - 1e-6));
+    }
+    function publish(status) {
+      if (!closed) update({ status, clip, held, left: remaining() });
+    }
+    function reset() {
+      previous = video.currentTime;
+    }
+    function onSeek() {
+      seeking = true;
+    }
+    function onSeeked() {
+      seeking = false;
+      reset();
+    }
+    function tick() {
+      if (!ready || seeking || video.seeking || suspended) return;
+      if (!held) elapsed += Math.max(0, video.currentTime - previous);
+      reset();
+      if (!held && remaining() === 0) next();
+      else publish("ready");
+    }
+    function ended() {
+      if (ready && !held) next();
+    }
+    function failed() {
+      if (!ready) return;
+      ready = false;
+      publish("failed");
+    }
+    async function next() {
+      if (closed || active) return;
+      const controller = new AbortController();
+      active = controller;
+      const signal = controller.signal;
+      ready = false;
+      held = false;
+      elapsed = 0;
+      video.pause();
+      publish("loading");
+      try {
+        const choices = await sources(clip?.id || "");
+        signal.throwIfAborted();
+        if (!choices.length) return publish("empty");
+        const selected = await loadPose(video, choices, signal, void 0, (d) => randomStart(d, seconds2));
+        signal.throwIfAborted();
+        clip = selected;
+        ready = true;
+        onSeeked();
+        publish("ready");
+        if (suspended) return;
+        video.play().catch((error) => {
+          if (closed || signal.aborted || clip !== selected || !ready) return;
+          if (error.name === "NotAllowedError") publish("blocked");
+          else if (error.name !== "AbortError") failed();
+        });
+      } catch {
+        if (!signal.aborted) publish("failed");
+      } finally {
+        active = null;
+      }
+    }
+    function toggle() {
+      if (!ready) return;
+      held = !held;
+      reset();
+      if (!held) {
+        if (video.ended) return next();
+        elapsed = 0;
+      }
+      publish("ready");
+    }
+    function resize(value) {
+      seconds2 = value;
+      elapsed = 0;
+      reset();
+      if (ready) publish("ready");
+    }
+    function suspend(value) {
+      suspended = value;
+      if (value) video.pause();
+      reset();
+    }
+    const handlers = { timeupdate: tick, seeking: onSeek, seeked: onSeeked, ended, error: failed };
+    for (const [event, handler] of Object.entries(handlers)) video.addEventListener(event, handler);
+    function close() {
+      closed = true;
+      active?.abort();
+      for (const [event, handler] of Object.entries(handlers)) video.removeEventListener(event, handler);
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+    return { next, toggle, resize, suspend, close };
+  }
+
+  // rotation.tsx
+  function Roulette({ Player, api: api2, t, manage, suspended }) {
+    const [seconds2, choose] = React.useState(30);
+    const [state, set] = React.useState(null);
+    const control = React.useRef(null);
+    const player = React.useRef(null);
+    React.useLayoutEffect(() => {
+      if (!player.current) return;
+      const session = roulette(player.current, (id) => api2("poses", { id }), seconds2, set);
+      control.current = session;
+      session.next();
+      return () => session.close();
+    }, [!!state]);
+    React.useLayoutEffect(() => {
+      control.current?.suspend(suspended);
+    }, [suspended, !!state]);
+    const intervals = /* @__PURE__ */ React.createElement("div", { className: "rotation-options", role: "group", "aria-label": t("Intervallo", "Interval") }, [15, 30, 60].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, "aria-pressed": seconds2 === n, onClick: () => {
+      choose(n);
+      control.current?.resize(n);
+    } }, n, " s")));
+    if (!state) return /* @__PURE__ */ React.createElement("section", { className: "box" }, /* @__PURE__ */ React.createElement("h3", null, t("Quanto vuoi guardare di ogni video?", "How long should each clip play?")), /* @__PURE__ */ React.createElement("p", null, t("Parti da un punto casuale. Quando trovi una scena interessante, premi \u201CResta qui\u201D per continuare a guardarla.", "Start at a random point. When you find a scene you like, choose \u201CStay here\u201D to keep watching.")), /* @__PURE__ */ React.createElement("div", { className: "line" }, intervals, /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: () => set({ status: "loading" }) }, "\u25B6 ", t("Avvia Roulette", "Start Roulette"))));
+    const { status, clip, held, left } = state;
+    const ready = status === "ready" || status === "blocked";
+    const controls = /* @__PURE__ */ React.createElement("div", { className: "rotation" }, ready ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", { title: clip.name }, clip.name), intervals, /* @__PURE__ */ React.createElement("button", { className: "capture", onClick: () => control.current.toggle() }, held ? t("Riprendi rotazione", "Resume rotation") : t("Resta qui", "Stay here")), /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: () => control.current.next() }, t("Successivo", "Next"), " ", held ? "" : left + " s", " \u2192"), status === "blocked" && /* @__PURE__ */ React.createElement("span", { role: "status" }, t("Premi \u25B6 per riprodurre.", "Press \u25B6 to play."))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { role: "status" }, status === "loading" ? t("Cerco una scena\u2026", "Finding a scene\u2026") : status === "empty" ? t("Nessun video disponibile.", "No available videos.") : t("Non riesco a riprodurre questi video.", "Could not play these videos.")), status === "empty" && manage, status !== "loading" && /* @__PURE__ */ React.createElement("button", { onClick: () => control.current.next() }, t("Riprova", "Retry"))));
+    return /* @__PURE__ */ React.createElement(Player, { id: clip?.id, catalog: true, t, rotation: { player, controls, ready, held } });
+  }
+
+  // moments.tsx
+  function SaveMoment({ player, id, api: api2, t, timestamp: timestamp2, reference = false }) {
+    const [status, setStatus] = React.useState(null);
+    React.useEffect(() => {
+      if (!status || status.pending) return;
+      const timeout = setTimeout(() => setStatus(null), 3e3);
+      return () => clearTimeout(timeout);
+    }, [status]);
+    async function save() {
+      const video = player.current;
+      if (!video || video.readyState < 2 || video.seeking) {
+        setStatus({ failed: true });
+        return;
+      }
+      const ms = Math.floor(video.currentTime * 1e3);
+      setStatus({ pending: true });
+      try {
+        await api2("saveMoment", { id, ms });
+        setStatus({ ms });
+        window.dispatchEvent(new Event("moment-saved"));
+      } catch {
+        setStatus({ failed: true });
+      }
+    }
+    return /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: status?.pending, onClick: save, "aria-live": "polite" }, status?.pending ? t("Salvataggio\u2026", "Saving\u2026") : status?.failed ? t("Non salvato \xB7 Riprova", "Not saved \xB7 Retry") : status ? "\u2713 " + t("Salvato a ", "Saved at ") + timestamp2(status.ms / 1e3) : "\u2605 " + (reference ? t("Salva riferimento", "Save reference") : t("Salva momento", "Save moment")));
+  }
+  function Moments({ rows, t, canPlay: canPlay2, open, remove, timestamp: timestamp2, paused }) {
+    const grid = React.useRef(null);
+    const [failed, setFailed] = React.useState({});
+    React.useEffect(() => {
+      if (paused) return;
+      const video = document.createElement("video");
+      video.muted = true;
+      const controller = new AbortController(), signal = controller.signal;
+      async function preview() {
+        for (const row of rows.slice(0, 36)) {
+          if (!canPlay2(row)) continue;
+          const canvas = grid.current.querySelector('[data-moment="' + row.moment + '"]');
+          if (!canvas || canvas.width !== 0) continue;
+          try {
+            await loadPose(video, [row], signal, +row.ms / 1e3);
+            signal.throwIfAborted();
+            if (canvas.hidden) setFailed((previous) => ({ ...previous, [row.moment]: false }));
+            canvas.width = 480;
+            canvas.height = 270;
+            const scale = Math.min(480 / video.videoWidth, 270 / video.videoHeight);
+            const w = video.videoWidth * scale, h = video.videoHeight * scale;
+            canvas.getContext("2d").drawImage(video, (480 - w) / 2, (270 - h) / 2, w, h);
+          } catch {
+            if (signal.aborted) return;
+            setFailed((previous) => ({ ...previous, [row.moment]: true }));
+          }
+        }
+      }
+      function release() {
+        video.removeAttribute("src");
+        video.load();
+      }
+      preview().finally(release);
+      return () => controller.abort();
+    }, [rows, paused]);
+    return /* @__PURE__ */ React.createElement("div", { className: "grid", ref: grid }, rows.slice(0, 36).map((row) => {
+      const time = +row.ms / 1e3, ready = canPlay2(row);
+      const label = timestamp2(time) + "." + String(+row.ms % 1e3).padStart(3, "0");
+      return /* @__PURE__ */ React.createElement("section", { className: "saved", key: row.moment }, /* @__PURE__ */ React.createElement("button", { className: "moment", disabled: !ready, title: row.name, onClick: () => open({ ...row, time }) }, ready && /* @__PURE__ */ React.createElement("canvas", { hidden: !!failed[row.moment], width: "0", "data-moment": row.moment }), /* @__PURE__ */ React.createElement("small", { hidden: ready && !failed[row.moment] }, ready ? t("Anteprima non disponibile", "Preview unavailable") : t("Video non disponibile", "Video unavailable")), /* @__PURE__ */ React.createElement("span", null, row.name), /* @__PURE__ */ React.createElement("b", null, label)), /* @__PURE__ */ React.createElement("button", { className: "forget", onClick: () => remove(row) }, t("Rimuovi momento", "Remove moment")));
+    }));
+  }
+
+  // explore.tsx
+  async function thumbnail(video) {
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 480 / video.videoWidth, 360 / video.videoHeight);
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve, reject) => canvas.toBlob(
+      (blob) => blob ? resolve(blob) : reject(new Error("JPEG")),
+      "image/jpeg",
+      0.82
+    ));
+  }
+  function Explore({ api: api2, open, t, timestamp: timestamp2, paused, manage }) {
+    const [round, shuffle] = React.useState(0);
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("span", null, t("Scegli un fotogramma per iniziare da l\xEC.", "Choose a frame to start there.")), /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: () => shuffle((n) => n + 1) }, "\u21BB ", t("Rimescola", "Shuffle"))), /* @__PURE__ */ React.createElement(Gallery, { key: round, ...{ api: api2, open, t, timestamp: timestamp2, paused, manage } }));
+  }
+  function Gallery({ api: api2, open, t, timestamp: timestamp2, paused, manage }) {
+    const [frames, setFrames] = React.useState([]);
+    const [phase, setPhase] = React.useState("ready");
+    const end = React.useRef(null);
+    const urls = React.useRef([]);
+    const last = React.useRef("");
+    React.useEffect(() => () => {
+      urls.current.forEach((url) => URL.revokeObjectURL(url));
+    }, []);
+    React.useEffect(() => {
+      if (paused || phase !== "ready" || !window.IntersectionObserver) return;
+      const observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setPhase("loading");
+      }, { rootMargin: "400px" });
+      observer.observe(end.current);
+      return () => observer.disconnect();
+    }, [phase, paused]);
+    React.useEffect(() => {
+      if (paused || phase !== "loading") return;
+      const controller = new AbortController(), signal = controller.signal;
+      const video = document.createElement("video");
+      video.muted = true;
+      video.preload = "auto";
+      async function batch() {
+        const sources = await api2("poses", { id: last.current });
+        signal.throwIfAborted();
+        if (!sources.length) return setPhase("empty");
+        for await (const { source, time } of exploreFrames(video, sources, signal)) {
+          const blob = await thumbnail(video);
+          signal.throwIfAborted();
+          const url = URL.createObjectURL(blob);
+          urls.current.push(url);
+          last.current = source.id;
+          setFrames((rows) => [...rows, { ...source, time, url }]);
+        }
+        setPhase("ready");
+      }
+      batch().catch(() => {
+        if (!signal.aborted) setPhase("failed");
+      });
+      return () => {
+        controller.abort();
+        video.removeAttribute("src");
+        video.load();
+      };
+    }, [phase, paused]);
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "grid" }, frames.map((frame) => /* @__PURE__ */ React.createElement("button", { className: "moment", key: frame.url, onClick: () => open(frame), title: frame.name }, /* @__PURE__ */ React.createElement("img", { loading: "lazy", src: frame.url, alt: "" }), /* @__PURE__ */ React.createElement("span", null, frame.name), /* @__PURE__ */ React.createElement("b", null, timestamp2(frame.time))))), /* @__PURE__ */ React.createElement("div", { className: "line", ref: end, role: "status" }, phase === "loading" && t("Cerco fotogrammi\u2026", "Finding frames\u2026"), phase === "empty" && /* @__PURE__ */ React.createElement(React.Fragment, null, t("Nessun video disponibile per Esplora.", "No videos available to explore."), manage), phase === "failed" && t("Impossibile estrarre altri fotogrammi. Verifica i file e i codec del browser.", "Could not extract more frames. Check files and browser codecs."), (phase === "ready" || phase === "failed") && /* @__PURE__ */ React.createElement("button", { onClick: () => setPhase("loading") }, phase === "failed" ? t("Riprova", "Retry") : t("Carica altri", "Load more"))));
+  }
+
+  // cues.ts
+  function warningFor(seconds2) {
+    let pending = seconds2 > 5;
+    return (remaining) => {
+      if (!pending || remaining > 5e3) return false;
+      pending = false;
+      return remaining > 0;
+    };
+  }
+  function poseAudio(unavailable) {
+    let context = null;
+    function stop() {
+      const current = context;
+      context = null;
+      current?.close().catch(() => {
+      });
+    }
+    function fail() {
+      stop();
+      unavailable();
+    }
+    function enable() {
+      try {
+        const current = context ?? new AudioContext();
+        context = current;
+        current.resume().catch(() => {
+          if (context === current) fail();
+        });
+      } catch {
+        fail();
+      }
+    }
+    function play(change) {
+      if (!context || context.state !== "running" || document.hidden) return;
+      try {
+        const now = context.currentTime;
+        const tones = change ? [660, 880] : [440];
+        for (const [i, hz] of tones.entries()) {
+          const at = now + i * 0.14;
+          const tone = context.createOscillator(), gain = context.createGain();
+          tone.frequency.value = hz;
+          gain.gain.setValueAtTime(0, at);
+          gain.gain.linearRampToValueAtTime(0.075, at + 0.012);
+          gain.gain.exponentialRampToValueAtTime(1e-4, at + 0.12);
+          tone.connect(gain);
+          gain.connect(context.destination);
+          tone.start(at);
+          tone.stop(at + 0.13);
+        }
+      } catch {
+        fail();
+      }
+    }
+    return { enable, stop, play };
+  }
+
+  // poseSubjects.tsx
+  function PoseSubjects({ api: api2, t, selected, change }) {
+    const [rows, set] = React.useState(null), [query, search] = React.useState("");
+    const [retry, refresh] = React.useState(0);
+    React.useEffect(() => {
+      let alive = true;
+      api2("poseSubjects").then((data) => {
+        if (alive) set(data);
+      }).catch(() => {
+        if (alive) set(false);
+      });
+      return () => {
+        alive = false;
+      };
+    }, [retry]);
+    const matches = rows && rows.filter((r) => (r.name + " " + r.path).toLowerCase().includes(query.trim().toLowerCase()));
+    const same = (a, b) => a.library === b.library && a.name === b.name;
+    function toggle(row) {
+      change(selected.some((item) => same(item, row)) ? selected.filter((item) => !same(item, row)) : [...selected, row]);
+    }
+    return /* @__PURE__ */ React.createElement("details", { className: "pose-subjects" }, /* @__PURE__ */ React.createElement("summary", null, t("Filtro soggetti", "Subject filter"), " \xB7 ", selected.length || t("Tutti", "All")), selected.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, selected.map((row) => /* @__PURE__ */ React.createElement("button", { key: row.id, title: row.path, onClick: () => toggle(row) }, "\xD7 ", row.name)), /* @__PURE__ */ React.createElement("button", { onClick: () => change([]) }, t("Azzera filtro", "Clear filter"))), rows === false ? /* @__PURE__ */ React.createElement("button", { onClick: () => refresh(retry + 1) }, t("Caricamento non riuscito. Riprova", "Loading failed. Retry")) : rows === null ? /* @__PURE__ */ React.createElement("p", null, t("Caricamento\u2026", "Loading\u2026")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("input", { type: "search", "aria-label": t("Cerca soggetti", "Search subjects"), placeholder: t("Cerca soggetto o libreria\u2026", "Search subject or library\u2026"), value: query, onChange: (e) => search(e.target.value) }), /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, matches.map((row) => /* @__PURE__ */ React.createElement("label", { key: row.id }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: selected.some((item) => same(item, row)), onChange: () => toggle(row) }), /* @__PURE__ */ React.createElement("span", null, row.name, " \xB7 ", row.total, /* @__PURE__ */ React.createElement("small", null, row.path)))), !matches.length && /* @__PURE__ */ React.createElement("p", null, t("Nessun soggetto disponibile", "No available subjects")))));
+  }
+
+  // zoom.ts
+  var center = { x: 0, y: 0 };
+  var initial = { ...center, scale: 1 };
+  var clamp = (value, max) => Math.max(-max, Math.min(max, value));
+  function moveView(view, scale, from, to, width, height, aspect) {
+    if (!width || !height || !(aspect > 0)) return view;
+    scale = Math.max(1, Math.min(8, scale));
+    if (scale === 1) return initial;
+    const ratio = scale / view.scale;
+    const maxX = Math.max(0, (Math.min(width, height * aspect) * scale - width) / 2);
+    const maxY = Math.max(0, (Math.min(height, width / aspect) * scale - height) / 2);
+    return { scale, x: clamp(to.x + (view.x - from.x) * ratio, maxX), y: clamp(to.y + (view.y - from.y) * ratio, maxY) };
+  }
+  function zoomControls(button, layer, video, display) {
+    let view = initial, dragged = false;
+    const points = /* @__PURE__ */ new Map();
+    function move(scale, from = center, to = from) {
+      const { width, height } = button.getBoundingClientRect();
+      const next = moveView(view, scale, from, to, width, height, video.videoWidth / video.videoHeight);
+      layer.style.transform = next.scale === 1 ? "" : `translate(${next.x}px,${next.y}px) scale(${next.scale})`;
+      if (next.scale !== view.scale) display(next.scale);
+      view = next;
+    }
+    function point(e) {
+      const rect = button.getBoundingClientRect();
+      return { x: e.clientX - rect.left - rect.width / 2, y: e.clientY - rect.top - rect.height / 2 };
+    }
+    function wheel(e) {
+      if (!e.deltaY || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaMode === 0 ? e.deltaY : e.deltaY * 32;
+      move(view.scale * Math.exp(-clamp(delta, 160) * 25e-4), point(e));
+    }
+    function down(e) {
+      if (e.button !== 0 || points.size >= 2) return;
+      dragged = points.size > 0;
+      button.setPointerCapture(e.pointerId);
+      points.set(e.pointerId, point(e));
+    }
+    function gesture(e) {
+      const from = points.get(e.pointerId);
+      if (!from) return;
+      const to = point(e);
+      if (!dragged && Math.hypot(to.x - from.x, to.y - from.y) < 5) return;
+      dragged = true;
+      points.set(e.pointerId, to);
+      if (points.size === 1) {
+        move(view.scale, from, to);
+        return;
+      }
+      const [other] = Array.from(points.values()).filter((p) => p !== to);
+      const distance = (p) => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));
+      const midpoint = (p) => ({ x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 });
+      move(view.scale * distance(to) / distance(from), midpoint(from), midpoint(to));
+    }
+    function up(e) {
+      points.delete(e.pointerId);
+    }
+    function click(e) {
+      if (dragged && e.detail !== 0) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+    const resize = () => move(view.scale);
+    const observer = new ResizeObserver(resize);
+    observer.observe(button);
+    video.addEventListener("resize", resize);
+    button.addEventListener("wheel", wheel, { passive: false });
+    button.addEventListener("pointerdown", down);
+    button.addEventListener("pointermove", gesture);
+    button.addEventListener("pointerup", up);
+    button.addEventListener("pointercancel", up);
+    button.addEventListener("lostpointercapture", up);
+    button.addEventListener("click", click);
+    function close() {
+      observer.disconnect();
+      video.removeEventListener("resize", resize);
+      button.removeEventListener("wheel", wheel);
+      button.removeEventListener("pointerdown", down);
+      button.removeEventListener("pointermove", gesture);
+      button.removeEventListener("pointerup", up);
+      button.removeEventListener("pointercancel", up);
+      button.removeEventListener("lostpointercapture", up);
+      button.removeEventListener("click", click);
+      layer.style.transform = "";
+    }
+    return { step: (factor) => move(view.scale * factor), reset: () => move(1), close };
+  }
+
+  // grid.ts
+  function gridPath(width, height, layout) {
+    if (!(width > 0 && height > 0)) return "";
+    const lines = [];
+    if (layout === "squares") {
+      const step = Math.max(width, height) / 8;
+      for (let i = -3; i <= 3; i++) {
+        const x = width / 2 + i * step, y = height / 2 + i * step;
+        if (x > 0 && x < width) lines.push(`M${x} 0V${height}`);
+        if (y > 0 && y < height) lines.push(`M0 ${y}H${width}`);
+      }
+    } else {
+      const n = Number(layout);
+      if (![3, 4, 8].includes(n)) return "";
+      for (let i = 1; i < n; i++) {
+        lines.push(`M${width * i / n} 0V${height}`, `M0 ${height * i / n}H${width}`);
+      }
+    }
+    return lines.join(" ");
+  }
+
+  // silhouette.ts
+  function analyzePose(pixels, width, height) {
+    const gray = new Uint8Array(width * height);
+    const hist = new Uint32Array(256);
+    let sum = 0;
+    for (let i = 0; i < gray.length; i++) {
+      const j = i * 4;
+      const value = 77 * pixels[j] + 150 * pixels[j + 1] + 29 * pixels[j + 2] >> 8;
+      gray[i] = value;
+      hist[value]++;
+      sum += value;
+    }
+    let count = 0, partial = 0, best = -1, threshold = 128;
+    for (let i = 0; i < 255; i++) {
+      partial += hist[i] * i;
+      count += hist[i];
+      const other = gray.length - count;
+      if (!count || !other) continue;
+      const a = partial / count, b = (sum - partial) / other;
+      const score = count * other * (a - b) ** 2;
+      if (score > best) {
+        best = score;
+        let next = i + 1;
+        while (!hist[next]) next++;
+        threshold = Math.floor((i + next) / 2);
+      }
+    }
+    let balance = 0;
+    for (let x = 0; x < width; x++) {
+      balance += gray[x] <= threshold ? 1 : -1;
+      balance += gray[gray.length - width + x] <= threshold ? 1 : -1;
+    }
+    for (let y = 1; y < height - 1; y++) {
+      balance += gray[y * width] <= threshold ? 1 : -1;
+      balance += gray[(y + 1) * width - 1] <= threshold ? 1 : -1;
+    }
+    return { gray, width, height, threshold, lightSubject: balance > 0 };
+  }
+  function paintPose(model, offset, invert, pixels) {
+    const { gray, width, height, threshold, lightSubject } = model;
+    const cutoff = Math.max(0, Math.min(254, threshold + offset));
+    const reverse = lightSubject !== invert;
+    for (let y = 0; y < height; y++) {
+      const row = y * width, above = Math.max(0, row - width), below = Math.min(gray.length - width, row + width);
+      for (let x = 0; x < width; x++) {
+        const l = Math.max(0, x - 1), r = Math.min(width - 1, x + 1);
+        const sum = gray[above + l] + gray[above + x] + gray[above + r] + gray[row + l] + gray[row + x] + gray[row + r] + gray[below + l] + gray[below + x] + gray[below + r];
+        const value = sum <= cutoff * 9 !== reverse ? 0 : 255;
+        const j = (row + x) * 4;
+        pixels[j] = pixels[j + 1] = pixels[j + 2] = value;
+        pixels[j + 3] = 255;
+      }
+    }
+  }
+
+  // practice.ts
+  var school = [...Array(10).fill(30), ...Array(5).fill(120), 300, 300, 600];
+  function firstStage(mode, index, seconds2) {
+    if (mode === "memory") return { kind: "observe", duration: 15 };
+    return { kind: "draw", duration: mode === "school" ? school[index] : seconds2 };
+  }
+  function followingStage(mode, index, kind) {
+    if (mode === "memory") {
+      if (kind === "observe") return { kind: "recall", duration: 60 };
+      if (kind === "recall") return { kind: "compare", duration: 0 };
+    }
+    if (mode === "school" && index === school.length - 1) return { kind: "done", duration: 0 };
+    return null;
+  }
 
   // shots.tsx
-  var { useState: S, useEffect: E, useRef: R } = React;
+  var { useState: S3, useEffect: E3, useRef: R2 } = React;
   function stamp(time) {
     return [Math.floor(time / 3600), Math.floor(time / 60) % 60, Math.floor(time) % 60].map((n) => String(n).padStart(2, "0")).join(":");
   }
   function Modal({ children, close, label, keys = void 0 }) {
-    const ref = R(null);
-    E(() => {
+    const ref = R2(null);
+    E3(() => {
       const dialog = ref.current;
       dialog.showModal();
       return () => dialog.close();
@@ -312,14 +1227,19 @@
       children
     );
   }
-  function Shots({ player, src, duration, t, close }) {
-    const [sharp, preferSharp] = S(true);
-    const [mode, choose] = S("random"), [count, quantity] = S("12"), [step, interval] = S("30");
-    const [from, start] = S("00:00:00"), [to, end] = S(""), [manual, times] = S("");
-    const [frames, set] = S([]), [index, open] = S(-1), [error, warn] = S("");
-    const [progress, report] = S(null), [saving, save] = S(false);
-    const urls = R(/* @__PURE__ */ new Set()), job = R(null), life = R(new AbortController());
-    E(() => () => {
+  function shotTime(frame) {
+    if (!frame.burst) return stamp(frame.time);
+    const ms = Math.round(frame.time * 1e3);
+    return stamp(ms / 1e3) + "." + String(ms % 1e3).padStart(3, "0");
+  }
+  function Shots({ player, src, duration, t, close, initialBurst, burstButton }) {
+    const [sharp, preferSharp] = S3(true);
+    const [mode, choose] = S3("random"), [count, quantity] = S3("12"), [step, interval] = S3("30");
+    const [from, start] = S3("00:00:00"), [to, end] = S3(""), [manual, times] = S3("");
+    const [frames, set] = S3([]), [index, open] = S3(-1), [error, warn] = S3("");
+    const [progress, report] = S3(null), [saving, save] = S3(false);
+    const urls = R2(/* @__PURE__ */ new Set()), job = R2(null), life = R2(new AbortController());
+    E3(() => () => {
       life.current.abort();
       job.current?.abort();
       urls.current.forEach((url) => URL.revokeObjectURL(url));
@@ -343,10 +1263,23 @@
       player.current.currentTime = frame.time;
       player.current.scrollIntoView({ block: "center" });
     }
-    async function generate(now = false) {
+    E3(() => {
+      if (initialBurst !== void 0) generate(false, initialBurst);
+    }, []);
+    function photograph() {
+      player.current.pause();
+      generate(false, player.current.currentTime);
+    }
+    async function generate(now = false, center2) {
       if (job.current || saving) return;
-      const schedule = now ? [player.current.currentTime] : plan(mode, duration, from, to, +count, +step, manual);
+      const burst = center2 !== void 0;
+      const batch = [];
+      const schedule = burst ? burstTimes(center2, duration) : now ? [player.current.currentTime] : plan(mode, duration, from, to, +count, +step, manual);
       warn("");
+      if (burst && frames.length + schedule.length > limit) {
+        warn(t("Spazio insufficiente per la raffica. Elimina qualche scatto prima di riprovare.", "Not enough room for a burst. Remove some shots and try again."));
+        return;
+      }
       if (!schedule.length || now && frames.length >= limit) {
         warn(t("Controlla i tempi e la quantit\xE0. Massimo 120 scatti.", "Check times and count. Maximum 120 shots."));
         return;
@@ -355,7 +1288,7 @@
       job.current = controller;
       const signal = controller.signal;
       const video = now ? player.current : document.createElement("video");
-      report({ done: 0, total: schedule.length });
+      report({ done: 0, total: schedule.length, burst });
       try {
         const first = now ? await snapshot(video) : null;
         signal.throwIfAborted();
@@ -372,23 +1305,26 @@
           video.src = src;
           await ready;
         }
+        const measure = burst ? measureDetail(video) : null;
         const a = seconds(from), b = to.trim() ? seconds(to) : duration;
         for (const [i, requested] of schedule.entries()) {
           signal.throwIfAborted();
           const low = a + i * (b - a) / schedule.length;
           const high = a + (i + 1) * (b - a) / schedule.length;
-          const options = mode === "random" && sharp && !now ? candidates(requested, low, high) : [requested];
+          const options = !burst && mode === "random" && sharp && !now ? candidates(requested, low, high) : [requested];
           const time = now ? requested : await seekShot(video, options, signal);
+          const score = measure?.();
           const blob = first || await snapshot(video);
           signal.throwIfAborted();
-          if (!now && i === 0) {
+          if (!burst && !now && i === 0) {
             open(-1);
             frames.forEach((f) => release(f.url));
             set([]);
           }
           const frame = { url: keep(blob), blob, time, selected: false };
-          set((list) => [...list, frame]);
-          report({ done: i + 1, total: schedule.length });
+          if (burst) batch.push({ ...frame, score, burst: true });
+          else set((list) => [...list, frame]);
+          report({ done: i + 1, total: schedule.length, burst });
         }
       } catch (err) {
         if (!signal.aborted && err.message === "stripes") {
@@ -400,7 +1336,13 @@
           video.load();
         }
         job.current = null;
-        if (!life.current.signal.aborted) report(null);
+        if (!life.current.signal.aborted) {
+          if (batch.length) {
+            const ranked = rankBurst(batch, center2);
+            set((list) => [...ranked, ...list]);
+          }
+          report(null);
+        }
       }
     }
     const selected = frames.filter((f) => f.selected);
@@ -408,7 +1350,7 @@
       save(true);
       warn("");
       try {
-        const files = selected.map((f, i) => ({ blob: f.blob, name: "ViceVault-" + (i + 1) + "-" + stamp(f.time).replaceAll(":", "-") + ".jpg" }));
+        const files = selected.map((f, i) => ({ blob: f.blob, name: "ViceVault-" + (i + 1) + "-" + shotTime(f).replaceAll(":", "-") + ".jpg" }));
         const one = files.length === 1;
         const blob = one ? files[0].blob : await archive(files, life.current.signal);
         if (life.current.signal.aborted) return;
@@ -428,41 +1370,177 @@
     const move = (n) => open((i) => (i + n + frames.length) % frames.length);
     const mark = (frame) => set((list) => list.map((f) => f === frame ? { ...f, selected: !f.selected } : f));
     const select = (frame) => /* @__PURE__ */ React.createElement("button", { "aria-pressed": frame.selected, onClick: () => mark(frame) }, frame.selected ? "\u2713 " : "", frame.selected ? t("Selezionato", "Selected") : t("Seleziona", "Select"));
-    return /* @__PURE__ */ React.createElement("section", { className: "shots" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, t("Modalit\xE0 Scatti", "Frame capture")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Galleria temporanea. Chiudendo la modalit\xE0 o cambiando video perderai gli scatti non scaricati.", "Temporary gallery. Closing this mode or changing video clears unsaved shots.")), /* @__PURE__ */ React.createElement("fieldset", { disabled: busy }, /* @__PURE__ */ React.createElement("label", null, t("Modalit\xE0", "Mode"), /* @__PURE__ */ React.createElement("select", { value: mode, onChange: (e) => choose(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "random" }, t("Casuale", "Random")), /* @__PURE__ */ React.createElement("option", { value: "interval" }, t("Intervallo", "Interval")), /* @__PURE__ */ React.createElement("option", { value: "manual" }, t("Manuale", "Manual")))), mode === "random" && /* @__PURE__ */ React.createElement("label", null, t("Numero foto", "Count"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: limit, value: count, onChange: (e) => quantity(e.target.value) })), mode === "interval" && /* @__PURE__ */ React.createElement("label", null, t("Ogni (secondi)", "Every (seconds)"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", value: step, onChange: (e) => interval(e.target.value) })), mode === "manual" ? /* @__PURE__ */ React.createElement("label", { className: "shot-times" }, t("Minutaggi separati da virgole", "Comma-separated timestamps"), /* @__PURE__ */ React.createElement("input", { value: manual, placeholder: "00:05, 01:25, 01:10:30", onChange: (e) => times(e.target.value) })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Da", "From"), /* @__PURE__ */ React.createElement("input", { value: from, placeholder: "00:00:00", onChange: (e) => start(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, t("A", "To"), /* @__PURE__ */ React.createElement("input", { value: to, placeholder: stamp(duration), onChange: (e) => end(e.target.value) })))), mode === "random" && /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [12, 24, 48, 96].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, disabled: busy, "aria-pressed": +count === n, onClick: () => quantity(String(n)) }, n)), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: sharp, disabled: busy, onChange: (e) => preferSharp(e.target.checked) }), t("Preferisci fotogrammi nitidi (pi\xF9 lento)", "Prefer sharper frames (slower)"))), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, progress ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { value: progress.done, max: progress.total }), /* @__PURE__ */ React.createElement("span", { role: "status" }, progress.done, " / ", progress.total), /* @__PURE__ */ React.createElement("button", { onClick: () => job.current?.abort() }, t("Interrompi", "Stop"))) : /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: saving || !duration, onClick: () => generate() }, frames.length ? t("Rigenera e sostituisci", "Regenerate and replace") : t("Genera scatti", "Generate shots")), /* @__PURE__ */ React.createElement("button", { disabled: busy || !duration, onClick: () => generate(true) }, "+ ", t("Scatta ora", "Capture now"))), error && /* @__PURE__ */ React.createElement("p", { role: "alert" }, error), !!frames.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, frames.length, " ", t("scatti", "shots")), /* @__PURE__ */ React.createElement("button", { onClick: () => set((list) => list.map((f) => ({ ...f, selected: selected.length !== frames.length }))) }, selected.length === frames.length ? t("Deseleziona tutti", "Clear selection") : t("Seleziona tutti", "Select all")), /* @__PURE__ */ React.createElement("button", { disabled: busy || !selected.length, onClick: download }, "\u2193 ", t("Scarica", "Download"), " (", selected.length, ")")), /* @__PURE__ */ React.createElement("div", { className: "shot-grid" }, frames.map((f, i) => /* @__PURE__ */ React.createElement("div", { key: f.url }, /* @__PURE__ */ React.createElement("button", { className: "shot-image", disabled: !!progress && progress.done === 0, onClick: () => open(i) }, /* @__PURE__ */ React.createElement("img", { loading: "lazy", src: f.url, alt: stamp(f.time) })), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => jump(f) }, "\u25B6 ", stamp(f.time)), select(f), /* @__PURE__ */ React.createElement("button", { "aria-label": t("Elimina", "Delete"), onClick: () => remove(f) }, "\xD7")))))), current && /* @__PURE__ */ React.createElement(Modal, { label: stamp(current.time), close: () => open(-1), keys: (e) => {
+    return /* @__PURE__ */ React.createElement("section", { className: "shots" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, t("Modalit\xE0 Scatti", "Frame capture")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Galleria temporanea. Chiudendo la modalit\xE0 o cambiando video perderai gli scatti non scaricati.", "Temporary gallery. Closing this mode or changing video clears unsaved shots.")), /* @__PURE__ */ React.createElement("div", { className: "shot-row burst-tools" }, /* @__PURE__ */ React.createElement("button", { ref: burstButton, "aria-keyshortcuts": "F", className: "capture", disabled: busy || !duration, onClick: photograph }, "\u25A3 ", t("Fotografo", "Photographer"), " ", /* @__PURE__ */ React.createElement("kbd", null, "F")), /* @__PURE__ */ React.createElement("span", null, t("Raffica di 1 secondo. I 3 scatti pi\xF9 nitidi sono preselezionati.", "One-second burst. The 3 sharpest shots are preselected."))), /* @__PURE__ */ React.createElement("fieldset", { disabled: busy }, /* @__PURE__ */ React.createElement("label", null, t("Modalit\xE0", "Mode"), /* @__PURE__ */ React.createElement("select", { value: mode, onChange: (e) => choose(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "random" }, t("Casuale", "Random")), /* @__PURE__ */ React.createElement("option", { value: "interval" }, t("Intervallo", "Interval")), /* @__PURE__ */ React.createElement("option", { value: "manual" }, t("Manuale", "Manual")))), mode === "random" && /* @__PURE__ */ React.createElement("label", null, t("Numero foto", "Count"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: limit, value: count, onChange: (e) => quantity(e.target.value) })), mode === "interval" && /* @__PURE__ */ React.createElement("label", null, t("Ogni (secondi)", "Every (seconds)"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", value: step, onChange: (e) => interval(e.target.value) })), mode === "manual" ? /* @__PURE__ */ React.createElement("label", { className: "shot-times" }, t("Minutaggi separati da virgole", "Comma-separated timestamps"), /* @__PURE__ */ React.createElement("input", { value: manual, placeholder: "00:05, 01:25, 01:10:30", onChange: (e) => times(e.target.value) })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Da", "From"), /* @__PURE__ */ React.createElement("input", { value: from, placeholder: "00:00:00", onChange: (e) => start(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, t("A", "To"), /* @__PURE__ */ React.createElement("input", { value: to, placeholder: stamp(duration), onChange: (e) => end(e.target.value) })))), mode === "random" && /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [12, 24, 48, 96].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, disabled: busy, "aria-pressed": +count === n, onClick: () => quantity(String(n)) }, n)), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: sharp, disabled: busy, onChange: (e) => preferSharp(e.target.checked) }), t("Preferisci fotogrammi nitidi (pi\xF9 lento)", "Prefer sharper frames (slower)"))), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, progress ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { value: progress.done, max: progress.total }), /* @__PURE__ */ React.createElement("span", { role: "status" }, progress.done, " / ", progress.total), /* @__PURE__ */ React.createElement("button", { onClick: () => job.current?.abort() }, t("Interrompi", "Stop"))) : /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: saving || !duration, onClick: () => generate() }, frames.length ? t("Rigenera e sostituisci", "Regenerate and replace") : t("Genera scatti", "Generate shots")), /* @__PURE__ */ React.createElement("button", { disabled: busy || !duration, onClick: () => generate(true) }, "+ ", t("Scatta ora", "Capture now"))), error && /* @__PURE__ */ React.createElement("p", { role: "alert" }, error), !!frames.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, frames.length, " ", t("scatti", "shots")), /* @__PURE__ */ React.createElement("button", { onClick: () => set((list) => list.map((f) => ({ ...f, selected: selected.length !== frames.length }))) }, selected.length === frames.length ? t("Deseleziona tutti", "Clear selection") : t("Seleziona tutti", "Select all")), /* @__PURE__ */ React.createElement("button", { disabled: busy || !selected.length, onClick: download }, "\u2193 ", t("Scarica", "Download"), " (", selected.length, ")")), /* @__PURE__ */ React.createElement("div", { className: "shot-grid" }, frames.map((f, i) => /* @__PURE__ */ React.createElement("div", { key: f.url }, /* @__PURE__ */ React.createElement("button", { className: "shot-image", disabled: !!progress && (progress.done === 0 || progress.burst), onClick: () => open(i) }, /* @__PURE__ */ React.createElement("img", { loading: "lazy", src: f.url, alt: shotTime(f) }), f.rank > 0 && /* @__PURE__ */ React.createElement("span", { className: "burst-pick" }, "\u2605 ", t("Nitidezza", "Sharpness"), " #", f.rank)), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => jump(f) }, "\u25B6 ", shotTime(f)), select(f), /* @__PURE__ */ React.createElement("button", { "aria-label": t("Elimina", "Delete"), onClick: () => remove(f) }, "\xD7")))))), current && /* @__PURE__ */ React.createElement(Modal, { label: shotTime(current), close: () => open(-1), keys: (e) => {
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
         move(e.key === "ArrowLeft" ? -1 : 1);
       }
-    } }, /* @__PURE__ */ React.createElement("img", { className: "shot-large", src: current.url, alt: stamp(current.time) }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => move(-1), "aria-label": t("Precedente", "Previous") }, "\u2190"), /* @__PURE__ */ React.createElement("button", { onClick: () => jump(current) }, "\u25B6 ", stamp(current.time)), select(current), /* @__PURE__ */ React.createElement("button", { onClick: () => move(1), "aria-label": t("Successivo", "Next") }, "\u2192"), /* @__PURE__ */ React.createElement("button", { onClick: () => open(-1) }, "\xD7 ", t("Chiudi", "Close")))));
+    } }, /* @__PURE__ */ React.createElement("img", { className: "shot-large", src: current.url, alt: shotTime(current) }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => move(-1), "aria-label": t("Precedente", "Previous") }, "\u2190"), /* @__PURE__ */ React.createElement("button", { onClick: () => jump(current) }, "\u25B6 ", shotTime(current)), select(current), /* @__PURE__ */ React.createElement("button", { onClick: () => move(1), "aria-label": t("Successivo", "Next") }, "\u2192"), /* @__PURE__ */ React.createElement("button", { onClick: () => open(-1) }, "\xD7 ", t("Chiudi", "Close")))));
   }
 
   // drawing.tsx
-  var { useState: S2, useEffect: E2, useRef: R2 } = React;
+  var { useState: S4, useEffect: E4, useRef: R3 } = React;
   var clock = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-  function Session({ watch, setWatch, Player, source, seconds: seconds2, api: api2, t, back, close }) {
-    const front = R2(null), backBuffer = R2(null), queue = R2(void 0);
-    const remaining = R2(seconds2 * 1e3), deadline = R2(0);
-    const [pose, setPose] = S2({ round: 0, slot: -1, name: "", id: "" });
-    const { round, slot, name } = pose;
-    const [phase, setPhase] = S2("loading"), [left, display] = S2(seconds2);
+  function Reference({ player, pose, api: api2, t, pause }) {
+    const [state, set] = S4("idle");
+    const alive = R3(true);
+    E4(() => () => {
+      alive.current = false;
+    }, []);
+    async function download() {
+      pause();
+      set("busy");
+      try {
+        const blob = await snapshot(player.current);
+        if (!alive.current) return;
+        const link = document.createElement("a");
+        link.download = "ViceVault-" + pose.id + "-" + Math.floor(pose.time * 1e3) + "ms.jpg";
+        const url = URL.createObjectURL(blob);
+        setTimeout(() => URL.revokeObjectURL(url), 3e4);
+        link.href = url;
+        link.click();
+        set("idle");
+      } catch {
+        if (alive.current) set("error");
+      }
+    }
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(SaveMoment, { player, id: pose.id, api: api2, t, timestamp: (time) => clock(Math.floor(time)), reference: true }), /* @__PURE__ */ React.createElement("button", { onClick: download, disabled: state === "busy" }, state === "error" ? t("Riprova JPEG", "Retry JPEG") : state === "busy" ? "\u2026" : "\u2193 JPEG"));
+  }
+  function Silhouette({ player, offset, invert, t }) {
+    const canvas = R3(null), source = R3(null);
+    const [failed, fail] = S4(false);
+    React.useLayoutEffect(() => {
+      try {
+        const video = player.current;
+        const scale = Math.min(1, 1440 / Math.max(video.videoWidth, video.videoHeight));
+        const width = canvas.current.width = Math.max(1, Math.round(video.videoWidth * scale));
+        const height = canvas.current.height = Math.max(1, Math.round(video.videoHeight * scale));
+        const ctx = canvas.current.getContext("2d", { alpha: false, willReadFrequently: true });
+        ctx.drawImage(video, 0, 0, width, height);
+        const image = ctx.getImageData(0, 0, width, height);
+        source.current = { ctx, image, model: analyzePose(image.data, width, height) };
+      } catch {
+        fail(true);
+      }
+    }, [player]);
+    React.useLayoutEffect(() => {
+      if (!source.current) return;
+      const { ctx, image, model } = source.current;
+      paintPose(model, offset, invert, image.data);
+      ctx.putImageData(image, 0, 0);
+    }, [player, offset, invert]);
+    return failed ? /* @__PURE__ */ React.createElement("p", { role: "alert" }, t("Silhouette non disponibile. Premi S per tornare alla posa.", "Silhouette unavailable. Press S to return to the pose.")) : /* @__PURE__ */ React.createElement("canvas", { ref: canvas, className: "silhouette", "aria-label": t("Silhouette della posa", "Pose silhouette") });
+  }
+  function PoseGrid({ player, layout, opacity }) {
+    const video = player.current;
+    const [size2, resize] = S4(() => [video.videoWidth, video.videoHeight]);
+    E4(() => {
+      const update = () => resize([video.videoWidth, video.videoHeight]);
+      video.addEventListener("resize", update);
+      return () => video.removeEventListener("resize", update);
+    }, [video]);
+    const [width, height] = size2;
+    const path = gridPath(width, height, layout);
+    if (!path) return null;
+    return /* @__PURE__ */ React.createElement("svg", { className: "pose-grid", "aria-hidden": "true", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "xMidYMid meet" }, /* @__PURE__ */ React.createElement("g", { fill: "none", opacity: opacity / 100 }, /* @__PURE__ */ React.createElement("path", { d: path, vectorEffect: "non-scaling-stroke", stroke: "black", strokeWidth: "2.5", strokeOpacity: ".65" }), /* @__PURE__ */ React.createElement("path", { d: path, vectorEffect: "non-scaling-stroke", stroke: "white", strokeWidth: "1.25" })));
+  }
+  function Session({ watch, setWatch, Player, source, subjects, mode, seconds: seconds2, api: api2, t, back, close, audio, soundToggle }) {
+    const warning = R3(warningFor(0));
+    const front = R3(null), backBuffer = R3(null), queue = R3(void 0);
+    const [stage, setStage] = S4(() => firstStage(mode, 0, seconds2));
+    const remaining = R3(0), deadline = R3(0), count = R3(0);
+    const [history, record] = S4([]);
+    const [grid, setGrid] = S4(false), [layout, setLayout] = S4("3"), [opacity, setOpacity] = S4(65);
+    const toggleGrid = () => setGrid((value) => !value);
+    const [mirrored, setMirrored] = S4(false);
+    const toggleMirror = () => setMirrored((value) => !value);
+    const [monochrome, setMonochrome] = S4(false);
+    const [silhouette, setSilhouette] = S4(false);
+    const [offset, adjust] = S4(0), [invert, reverse] = S4(false);
+    const toggleSilhouette = () => setSilhouette((value) => !value);
+    function toggleColor() {
+      setSilhouette(false);
+      setMonochrome((value) => silhouette || !value);
+    }
+    const [missed, setMissed] = S4(false);
+    const review = R3(null), [index, browse] = S4(null), [loaded, mark] = S4(null);
+    const live = history.length - 1, reviewing = index !== null;
+    const cursor = reviewing ? index : live, round = cursor + 1;
+    const pose = history[cursor], name = pose?.name || "";
+    const slot = reviewing ? 2 : pose?.slot ?? -1;
+    const player = [front, backBuffer, review][slot];
+    const [phase, setPhase] = S4("loading"), [left, display] = S4(seconds2);
     const next = () => queue.current?.next();
-    E2(() => {
+    const recall = !reviewing && stage.kind === "recall";
+    const timed = stage.duration > 0;
+    const done = stage.kind === "done";
+    function begin(step) {
+      warning.current = warningFor(step.duration);
+      if (count.current > 1 || step.kind === "recall" || step.kind === "compare" || step.kind === "done") audio.play(true);
+      remaining.current = step.duration * 1e3;
+      display(step.duration);
+      setStage(step);
+      setPhase(document.hidden || !step.duration ? "paused" : "running");
+    }
+    E4(() => {
       queue.current = poseQueue(
         [front.current, backBuffer.current],
-        (id) => source ? [source] : api2("poses", { id }),
+        (id) => source ? [source] : api2("poses", { id, subjects: subjects.map((row) => row.id) }),
         (slot2, current) => {
-          remaining.current = seconds2 * 1e3;
-          display(seconds2);
-          setPose((old) => ({ round: old.round + 1, slot: slot2, name: current.name, id: current.id }));
-          setPhase(document.hidden ? "paused" : "running");
+          setMissed(false);
+          const time = (slot2 === 0 ? front : backBuffer).current.currentTime;
+          record((rows) => [...rows, { slot: slot2, name: current.name, id: current.id, time }]);
+          begin(firstStage(mode, count.current++, seconds2));
         },
-        setPhase
+        (state) => {
+          if (state === "error" && count.current) {
+            setMissed(true);
+            const step = firstStage(mode, count.current - 1, seconds2);
+            if (mode !== "memory") {
+              warning.current = warningFor(step.duration);
+              remaining.current = step.duration * 1e3;
+              display(step.duration);
+            }
+            setPhase("paused");
+          } else setPhase(state);
+        },
+        mode === "school" ? school.length : Infinity
       );
       next();
       return () => queue.current.close();
     }, []);
-    const ready = phase === "running" || phase === "paused";
-    E2(() => {
+    const ready = reviewing ? loaded === "ready" : phase === "running" || phase === "paused";
+    const surface2 = R3(null), layer = R3(null), zoom = R3(null);
+    const [scale, showScale] = S4(1);
+    React.useLayoutEffect(() => {
+      showScale(1);
+      if (!ready || recall) return;
+      const controls = zoomControls(surface2.current, layer.current, player.current, showScale);
+      zoom.current = controls;
+      return () => {
+        controls.close();
+        zoom.current = null;
+      };
+    }, [round, ready, recall, player]);
+    const failed = reviewing ? loaded === "error" : phase === "error";
+    function visit(target) {
+      if (recall || target < 0 || target > live || target === cursor || phase === "loading") return;
+      if (phase === "running") pause();
+      mark(null);
+      browse(target === live ? null : target);
+    }
+    function advance() {
+      if (reviewing) return visit(cursor + 1);
+      if (done) return;
+      const step = ready && followingStage(mode, live, stage.kind);
+      if (step) begin(step);
+      else next();
+    }
+    E4(() => {
+      if (!reviewing) return;
+      return reviewPose(review.current, pose, mark);
+    }, [index]);
+    React.useLayoutEffect(() => {
       if (phase !== "running") return;
       deadline.current = performance.now() + remaining.current;
       const hidden = () => {
@@ -473,39 +1551,78 @@
         const ms = deadline.current - performance.now();
         if (ms <= 0) {
           clearInterval(timer);
-          next();
-        } else display(Math.ceil(ms / 1e3));
+          advance();
+        } else {
+          if (warning.current(ms)) audio.play(false);
+          display(Math.ceil(ms / 1e3));
+        }
       }, 100);
       return () => {
         clearInterval(timer);
         document.removeEventListener("visibilitychange", hidden);
       };
-    }, [phase, round]);
+    }, [phase, live, stage]);
     function pause() {
       if (phase === "running") remaining.current = Math.max(0, deadline.current - performance.now());
       setPhase(phase === "running" ? "paused" : "running");
     }
     function watchPose() {
       if (phase === "running") pause();
-      setWatch({ time: (slot === 0 ? front : backBuffer).current.currentTime, id: pose.id, name });
+      setWatch({ time: pose.time, id: pose.id, name });
     }
-    E2(() => {
+    E4(() => {
       if (watch) return;
       const key = (e) => {
         if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
-        if (e.code === "Space" && ready && e.target.tagName !== "BUTTON") {
+        if (e.key.toLowerCase() === "m") {
+          e.preventDefault();
+          toggleMirror();
+          return;
+        }
+        if (e.key.toLowerCase() === "g") {
+          e.preventDefault();
+          toggleGrid();
+          return;
+        }
+        if (e.target.tagName === "SELECT") return;
+        if (e.key.toLowerCase() === "b") {
+          e.preventDefault();
+          toggleColor();
+        }
+        if (e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          toggleSilhouette();
+        }
+        if (e.target.tagName === "INPUT") return;
+        if (e.key === "+" || e.key === "=") {
+          e.preventDefault();
+          zoom.current?.step(1.25);
+        }
+        if (e.key === "-") {
+          e.preventDefault();
+          zoom.current?.step(0.8);
+        }
+        if (e.key === "0") {
+          e.preventDefault();
+          zoom.current?.reset();
+        }
+        if (e.code === "Space" && !reviewing && timed && ready && e.target.tagName !== "BUTTON") {
           e.preventDefault();
           pause();
         }
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          visit(cursor - 1);
+        }
         if (e.key === "ArrowRight") {
           e.preventDefault();
-          next();
+          advance();
         }
       };
       window.addEventListener("keydown", key);
       return () => window.removeEventListener("keydown", key);
-    }, [phase, watch]);
-    return /* @__PURE__ */ React.createElement("div", { className: watch ? "drawing watching" : "drawing" }, /* @__PURE__ */ React.createElement("div", { className: "pose-bar" }, /* @__PURE__ */ React.createElement("b", null, t("Posa", "Pose"), " ", round || 1), /* @__PURE__ */ React.createElement("button", { className: "pose-link", disabled: !ready, title: name, onClick: watchPose }, /* @__PURE__ */ React.createElement("strong", null, "\u25B6 ", t("Apri video", "Open video")), /* @__PURE__ */ React.createElement("span", null, phase === "loading" ? t("Caricamento posa\u2026", "Loading pose\u2026") : name)), /* @__PURE__ */ React.createElement("button", { onClick: back }, t("Impostazioni", "Settings")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("div", { className: "pose-frame" }, [front, backBuffer].map((ref, i) => /* @__PURE__ */ React.createElement(
+    }, [phase, watch, cursor, live, stage, silhouette]);
+    return /* @__PURE__ */ React.createElement("div", { className: watch ? "drawing watching" : "drawing" }, /* @__PURE__ */ React.createElement("div", { className: "pose-bar" }, /* @__PURE__ */ React.createElement("select", { title: t("Cronologia pose", "Pose history"), "aria-label": t("Cronologia pose", "Pose history"), disabled: recall || live < 1 || phase === "loading", value: cursor, onChange: (e) => visit(+e.target.value) }, history.map((item, i) => /* @__PURE__ */ React.createElement("option", { key: i, value: i }, t("Posa", "Pose"), " ", i + 1, " \xB7 ", clock(Math.floor(item.time)), " \xB7 ", item.name))), /* @__PURE__ */ React.createElement("button", { className: "pose-link", disabled: recall || !ready, title: name, onClick: watchPose }, /* @__PURE__ */ React.createElement("strong", null, "\u25B6 ", t("Apri video", "Open video")), /* @__PURE__ */ React.createElement("span", null, !ready && !failed ? t("Caricamento posa\u2026", "Loading pose\u2026") : name)), /* @__PURE__ */ React.createElement("button", { onClick: back }, t("Impostazioni", "Settings")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("div", { "data-mirrored": mirrored, className: monochrome ? "pose-frame monochrome" : "pose-frame" }, /* @__PURE__ */ React.createElement("div", { className: "pose-layer", ref: layer }, [front, backBuffer, review].map((ref, i) => /* @__PURE__ */ React.createElement(
       "video",
       {
         key: i,
@@ -514,16 +1631,55 @@
         playsInline: true,
         preload: "auto",
         disablePictureInPicture: true,
-        "aria-hidden": slot !== i || phase === "error"
+        "aria-hidden": silhouette || recall || slot !== i || failed || reviewing && !ready
       }
-    )), ready && /* @__PURE__ */ React.createElement("button", { className: "pose-open", "aria-label": t("Riproduci ", "Play ") + name, onClick: watchPose }), (phase === "error" || slot < 0) && /* @__PURE__ */ React.createElement("p", { role: "status" }, phase === "error" ? t("Nessun video riproducibile trovato. Prova un\u2019altra posa o cambia video.", "No playable video found. Try another pose or change video.") : t("Caricamento posa\u2026", "Loading pose\u2026"))), /* @__PURE__ */ React.createElement("div", { className: "pose-bar" }, /* @__PURE__ */ React.createElement("time", null, ready ? clock(left) : "\u2013:\u2013\u2013"), /* @__PURE__ */ React.createElement("progress", { value: ready ? left : 0, max: seconds2 }), /* @__PURE__ */ React.createElement("button", { disabled: !ready, onClick: pause }, phase === "paused" ? t("Riprendi", "Resume") : t("Pausa", "Pause")), /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: next }, t("Successiva", "Next"), " \u2192")), watch && /* @__PURE__ */ React.createElement("section", { className: "pose-watch" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, watch.name), /* @__PURE__ */ React.createElement("button", { autoFocus: true, onClick: () => setWatch(null) }, "\u2190 ", t("Torna alla posa", "Back to pose"))), /* @__PURE__ */ React.createElement(Player, { catalog: true, id: watch.id, startTime: watch.time, t })));
+    )), silhouette && ready && !recall && !watch && /* @__PURE__ */ React.createElement(Silhouette, { key: round, ...{ player, offset, invert, t } }), grid && ready && !recall && !watch && /* @__PURE__ */ React.createElement(PoseGrid, { key: round, ...{ player, layout, opacity } })), recall && /* @__PURE__ */ React.createElement("p", { role: "status" }, t("Disegna a memoria", "Draw from memory")), ready && !recall && /* @__PURE__ */ React.createElement("button", { ref: surface2, "data-zoomed": scale > 1, className: "pose-open", "aria-label": t("Riproduci ", "Play ") + name, onClick: watchPose }), reviewing && !ready && /* @__PURE__ */ React.createElement("p", { role: "status" }, failed ? t("Posa non disponibile", "Pose unavailable") : t("Caricamento posa\u2026", "Loading pose\u2026")), !reviewing && (phase === "error" || slot < 0) && /* @__PURE__ */ React.createElement("p", { role: "status" }, phase === "error" ? t("Nessun video riproducibile trovato. Prova un\u2019altra posa o cambia video.", "No playable video found. Try another pose or change video.") : t("Caricamento posa\u2026", "Loading pose\u2026"))), /* @__PURE__ */ React.createElement("div", { className: "pose-bar pose-controls" }, missed && !reviewing && phase === "paused" && /* @__PURE__ */ React.createElement("span", { role: "status" }, t("Nuova posa non disponibile. Riprova.", "Next pose unavailable. Try again.")), !reviewing && ready && mode !== "free" && /* @__PURE__ */ React.createElement("b", { className: "practice-stage", role: "status" }, mode === "school" ? done ? t("Sessione completata", "Session complete") : t("Posa", "Pose") + " " + round + " / " + school.length + " \xB7 " + clock(stage.duration) : stage.kind === "observe" ? t("Osserva", "Observe") : recall ? t("Disegna a memoria", "Draw from memory") : t("Confronta", "Compare")), reviewing ? /* @__PURE__ */ React.createElement("button", { onClick: () => visit(live) }, t("Torna alla posa", "Back to pose"), " ", live + 1) : timed && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("time", null, ready ? clock(left) : "\u2013:\u2013\u2013"), /* @__PURE__ */ React.createElement("progress", { value: ready ? left : 0, max: stage.duration }), /* @__PURE__ */ React.createElement("button", { disabled: !ready, onClick: pause }, phase === "paused" ? t("Riprendi", "Resume") : t("Pausa", "Pause"))), soundToggle, /* @__PURE__ */ React.createElement("button", { className: "pose-color", "aria-pressed": monochrome && !silhouette, "aria-keyshortcuts": "B", onClick: toggleColor }, t("Bianco e nero", "Black and white"), " ", /* @__PURE__ */ React.createElement("kbd", null, "B")), /* @__PURE__ */ React.createElement("button", { className: "pose-mask", "aria-pressed": silhouette, "aria-keyshortcuts": "S", onClick: toggleSilhouette }, "Silhouette ", /* @__PURE__ */ React.createElement("kbd", null, "S")), silhouette && /* @__PURE__ */ React.createElement("div", { className: "mask-tools" }, /* @__PURE__ */ React.createElement("label", null, t("Soglia", "Threshold"), " ", /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "range",
+        min: "-255",
+        max: "255",
+        value: offset,
+        onChange: (e) => adjust(+e.target.value)
+      }
+    )), /* @__PURE__ */ React.createElement("button", { "aria-pressed": invert, onClick: () => reverse((v) => !v) }, t("Inverti", "Invert")), /* @__PURE__ */ React.createElement("button", { onClick: () => {
+      adjust(0);
+      reverse(false);
+    } }, "Auto")), /* @__PURE__ */ React.createElement("button", { className: "grid-toggle", "aria-pressed": grid, "aria-keyshortcuts": "G", onClick: toggleGrid }, t("Griglia", "Grid"), " ", /* @__PURE__ */ React.createElement("kbd", null, "G")), grid && /* @__PURE__ */ React.createElement("div", { className: "grid-tools" }, /* @__PURE__ */ React.createElement("select", { "aria-label": t("Tipo di griglia", "Grid layout"), value: layout, onChange: (e) => setLayout(e.target.value) }, ["3", "4", "8"].map((n) => /* @__PURE__ */ React.createElement("option", { key: n, value: n }, n, " \xD7 ", n)), /* @__PURE__ */ React.createElement("option", { value: "squares" }, t("Quadretti", "Squares"))), /* @__PURE__ */ React.createElement("label", null, t("Opacit\xE0", "Opacity"), " ", /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "range",
+        min: "10",
+        max: "100",
+        step: "5",
+        value: opacity,
+        "aria-valuetext": opacity + "%",
+        onChange: (e) => setOpacity(+e.target.value)
+      }
+    ))), /* @__PURE__ */ React.createElement("button", { "aria-pressed": mirrored, "aria-keyshortcuts": "M", onClick: toggleMirror }, t("Specchio", "Mirror"), " ", /* @__PURE__ */ React.createElement("kbd", null, "M")), ready && !recall && /* @__PURE__ */ React.createElement("div", { className: "pose-zoom", role: "group", "aria-label": "Zoom" }, /* @__PURE__ */ React.createElement("button", { disabled: scale <= 1, "aria-label": t("Riduci", "Zoom out"), onClick: () => zoom.current?.step(0.8) }, "\u2212"), /* @__PURE__ */ React.createElement("button", { title: t("Vista intera (0)", "Fit image (0)"), "aria-label": t("Vista intera", "Fit image"), onClick: () => zoom.current?.reset() }, Math.round(scale * 100), "%"), /* @__PURE__ */ React.createElement("button", { disabled: scale >= 8, "aria-label": t("Ingrandisci", "Zoom in"), onClick: () => zoom.current?.step(1.25) }, "+")), ready && !recall && /* @__PURE__ */ React.createElement(Reference, { key: round, ...{ player, pose, api: api2, t }, pause: () => {
+      if (phase === "running") pause();
+    } }), /* @__PURE__ */ React.createElement("button", { disabled: recall || cursor < 1 || phase === "loading", onClick: () => visit(cursor - 1) }, "\u2190 ", t("Precedente", "Previous")), done && !reviewing ? /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: back }, t("Nuova sessione", "New session")) : /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: advance }, !reviewing && ready && mode === "memory" && timed ? recall ? t("Confronta", "Compare") : t("Nascondi posa", "Hide pose") : !reviewing && mode === "school" && round === school.length ? t("Concludi", "Finish") : t("Successiva", "Next"), " \u2192")), watch && /* @__PURE__ */ React.createElement("section", { className: "pose-watch" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, watch.name), /* @__PURE__ */ React.createElement("button", { autoFocus: true, onClick: () => setWatch(null) }, "\u2190 ", t("Torna alla posa", "Back to pose"))), /* @__PURE__ */ React.createElement(Player, { catalog: true, id: watch.id, startTime: watch.time, t })));
   }
-  function Drawing({ Player, initial: initial2, close, api: api2, t }) {
-    const [watch, setWatch] = S2(null);
-    const [source, select] = S2(initial2), [duration, setDuration] = S2("60"), [active, start] = S2(false);
-    const [query, search] = S2(""), [results, list] = S2([]), [failed, fail] = S2(false);
+  function Drawing({ Player, initial: initial3, close, api: api2, t }) {
+    const [watch, setWatch] = S4(null), [mode, choose] = S4("free");
+    const [source, select] = S4(initial3), [duration, setDuration] = S4("60"), [active, start] = S4(false);
+    const [query, search] = S4(""), [results, list] = S4([]), [failed, fail] = S4(false);
+    const [subjects, filter] = S4([]);
+    const [sounds, setSounds] = S4(false), [audioFailed, setAudioFailed] = S4(false);
+    const [audio] = S4(() => poseAudio(() => {
+      setSounds(false);
+      setAudioFailed(true);
+    }));
+    E4(() => () => audio.stop(), [audio]);
+    function toggleSound() {
+      setSounds(!sounds);
+      setAudioFailed(false);
+      if (sounds) audio.stop();
+      else audio.enable();
+    }
+    const soundToggle = /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "pose-sound", "aria-pressed": sounds, onClick: toggleSound }, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, sounds ? "\u{1F514}" : "\u{1F515}"), " ", t("Avvisi sonori", "Sound cues")), audioFailed && /* @__PURE__ */ React.createElement("small", { role: "alert" }, t("Audio non disponibile", "Audio unavailable")));
     const label = t("Modalit\xE0 Disegnatore", "Drawing mode");
-    E2(() => {
+    E4(() => {
       if (!query.trim() || active) return;
       let alive = true;
       const timer = setTimeout(async () => {
@@ -540,22 +1696,31 @@
       };
     }, [query, active]);
     function pick(video) {
+      if (video) filter([]);
       select(video);
       search("");
       list([]);
       fail(false);
     }
-    return /* @__PURE__ */ React.createElement(Modal, { label, close: watch ? () => setWatch(null) : close }, active ? /* @__PURE__ */ React.createElement(Session, { watch, setWatch, Player, source, seconds: +duration, api: api2, t, close, back: () => start(false) }) : /* @__PURE__ */ React.createElement("div", { className: "drawing-setup" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, label), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Ogni posa mostra un fotogramma casuale. Il timer parte quando l\u2019immagine \xE8 pronta.", "Each pose shows a random frame. The timer starts when the image is ready.")), /* @__PURE__ */ React.createElement("label", null, t("Secondi per posa", "Seconds per pose"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: "86400", step: "1", value: duration, onChange: (e) => setDuration(e.target.value) })), /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [15, 30, 60, 120, 300, 600].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, onClick: () => setDuration(String(n)), "aria-pressed": n === +duration }, clock(n)))), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, source ? source.name : t("Video casuale a ogni posa", "Random video for each pose")), source && /* @__PURE__ */ React.createElement("button", { onClick: () => pick(null) }, "\xD7 ", t("Usa video casuali", "Use random videos"))), /* @__PURE__ */ React.createElement("label", null, t("Usa sempre lo stesso video (facoltativo)", "Use one video throughout (optional)"), /* @__PURE__ */ React.createElement("input", { type: "search", value: query, placeholder: t("Cerca nel catalogo\u2026", "Search catalog\u2026"), onChange: (e) => {
+    return /* @__PURE__ */ React.createElement(Modal, { label, close: watch ? () => setWatch(null) : close }, active ? /* @__PURE__ */ React.createElement(Session, { ...{ audio, soundToggle, subjects }, watch, setWatch, Player, source, mode, seconds: +duration, api: api2, t, close, back: () => start(false) }) : /* @__PURE__ */ React.createElement("div", { className: "drawing-setup" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, label), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Ogni posa mostra un fotogramma casuale. Il timer parte quando l\u2019immagine \xE8 pronta.", "Each pose shows a random frame. The timer starts when the image is ready.")), /* @__PURE__ */ React.createElement("div", { className: "practice-modes" }, [
+      ["free", t("Libera", "Free")],
+      ["school", t("Scuola di disegno", "Drawing school")],
+      ["memory", t("Memoria", "Memory")]
+    ].map(([key, title]) => /* @__PURE__ */ React.createElement("button", { key, "aria-pressed": mode === key, onClick: () => choose(key) }, title))), mode === "school" ? /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, t("18 pose in 35 minuti", "18 poses in 35 minutes")), /* @__PURE__ */ React.createElement("br", null), "10 \xD7 0:30 \xB7 5 \xD7 2:00 \xB7 2 \xD7 5:00 \xB7 1 \xD7 10:00") : mode === "memory" ? /* @__PURE__ */ React.createElement("p", null, t("Osserva per 15 secondi, poi disegna a memoria per 60 secondi. Confronta il disegno con la posa e passa alla successiva quando vuoi.", "Observe for 15 seconds, then draw from memory for 60 seconds. Compare with the original and continue when ready.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Secondi per posa", "Seconds per pose"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: "86400", step: "1", value: duration, onChange: (e) => setDuration(e.target.value) })), /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [15, 30, 60, 120, 300, 600].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, onClick: () => setDuration(String(n)), "aria-pressed": n === +duration }, clock(n))))), /* @__PURE__ */ React.createElement("div", { className: "shot-row sound-setting" }, soundToggle, /* @__PURE__ */ React.createElement("span", null, t("Un tono a 5 secondi dalla fine, due al cambio.", "One tone with 5 seconds left, two at the change."))), !source && /* @__PURE__ */ React.createElement(PoseSubjects, { api: api2, t, selected: subjects, change: filter }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, source ? source.name : t("Video casuale a ogni posa", "Random video for each pose")), source && /* @__PURE__ */ React.createElement("button", { onClick: () => pick(null) }, "\xD7 ", t("Usa video casuali", "Use random videos"))), subjects.length > 0 ? /* @__PURE__ */ React.createElement("p", null, t("Azzera il filtro per scegliere un singolo video.", "Clear the filter to choose a single video.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Usa sempre lo stesso video (facoltativo)", "Use one video throughout (optional)"), /* @__PURE__ */ React.createElement("input", { type: "search", value: query, placeholder: t("Cerca nel catalogo\u2026", "Search catalog\u2026"), onChange: (e) => {
       search(e.target.value);
       list([]);
       fail(false);
-    } })), query.trim() && /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, results.map((r) => /* @__PURE__ */ React.createElement("button", { key: r.id, onClick: () => pick(r) }, r.name, " \xB7 ", r.subject)), failed ? t("Ricerca non riuscita", "Search failed") : !results.length && t("Nessun video disponibile", "No available videos")), /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: !Number.isInteger(+duration) || +duration < 1 || +duration > 86400, onClick: () => start(true) }, t("Inizia", "Start"), " \u2192")));
+    } })), query.trim() && /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, results.map((r) => /* @__PURE__ */ React.createElement("button", { key: r.id, onClick: () => pick(r) }, r.name, " \xB7 ", r.subject)), failed ? t("Ricerca non riuscita", "Search failed") : !results.length && t("Nessun video disponibile", "No available videos"))), /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: mode === "free" && (!Number.isInteger(+duration) || +duration < 1 || +duration > 86400), onClick: () => start(true) }, t("Inizia", "Start"), " \u2192")));
   }
 
   // app.tsx
-  var { useState: S3, useEffect: E3 } = React;
-  var names = { home: ["Home", "Home"], videos: ["Tutti i video", "All videos"], subjects: ["Soggetti", "Subjects"], tags: ["Tag", "Tags"], likes: ["Preferiti", "Favorites"], dislikes: ["Non mi piace", "Disliked"], libraries: ["Librerie", "Libraries"] };
+  var { useState: S5, useEffect: E5 } = React;
+  var names = { home: ["Home", "Home"], explore: ["Esplora", "Explore"], roulette: ["Roulette", "Roulette"], wall: ["Video Wall", "Video Wall"], videos: ["Tutti i video", "All videos"], subjects: ["Soggetti", "Subjects"], tags: ["Tag", "Tags"], likes: ["Preferiti", "Favorites"], moments: ["Momenti", "Moments"], dislikes: ["Non mi piace", "Disliked"], libraries: ["Librerie", "Libraries"] };
   var paths = {
+    wall: "M2 3H10V11H2ZM14 3H22V11H14ZM2 15H10V21H2ZM14 15H22V21H14Z",
+    roulette: "M3 6H6C11 6 13 18 18 18H22M18 14L22 18L18 22M3 18H6C11 18 13 6 18 6H22M18 2L22 6L18 10",
+    moments: "M6 3H18V21L12 17L6 21Z M10 7L14 10L10 13Z",
+    explore: "M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2Z M16 8L13 13L8 16L11 11Z",
     home: "M3 11 12 3 21 11V21H15V14H9V21H3Z",
     videos: "M2 5H22V19H2Z M10 9L15 12 10 15Z",
     subjects: "M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8 M4 21Q4 14 12 14T20 21",
@@ -574,7 +1739,7 @@
     return /* @__PURE__ */ React.createElement("strong", null, /* @__PURE__ */ React.createElement("img", { src: "vault.svg", alt: "" }), "VICE", /* @__PURE__ */ React.createElement("span", null, "VAULT"));
   }
   async function api(action, body = {}) {
-    const r = await fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-Vault": "1" }, body: JSON.stringify(body) });
+    const r = await fetch("/api/" + action, { keepalive: action === "progress", method: "POST", headers: { "Content-Type": "application/json", "X-Vault": "1" }, body: JSON.stringify(body) });
     if (!r.ok) throw Error(String(r.status));
     return r.json();
   }
@@ -586,9 +1751,9 @@
     }
     return b.toFixed(i ? 1 : 0) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][i];
   }
-  var initial = { view: "home", page: 0, search: "", tag: "", subject: "", library: "", sort: "" };
+  var initial2 = { view: "home", page: 0, search: "", tag: "", subject: "", library: "", sort: "" };
   function SubjectCover({ id }) {
-    const [failed, setFailed] = S3(false);
+    const [failed, setFailed] = S5(false);
     return /* @__PURE__ */ React.createElement("span", { className: "subject-cover" }, failed ? /* @__PURE__ */ React.createElement(I, { n: "subjects" }) : /* @__PURE__ */ React.createElement("img", { src: "/api/cover?id=" + id, alt: "", loading: "lazy", decoding: "async", onError: () => setFailed(true) }));
   }
   function timestamp(seconds2) {
@@ -596,10 +1761,10 @@
     return (n >= 3600 ? Math.floor(n / 3600) + ":" : "") + pad(Math.floor(n / 60) % 60) + ":" + pad(n % 60);
   }
   function Timeline({ player, src, duration, position, t }) {
-    const [hover, setHover] = S3(null), [ready, show] = S3(false);
+    const [hover, setHover] = S5(null), [ready, show] = S5(false);
     const preview = React.useRef(null);
     const target = hover === null ? null : Math.min(hover * duration, Math.max(0, duration - 0.05));
-    E3(() => {
+    E5(() => {
       const video = preview.current;
       if (!video || target === null) return;
       const timer = setTimeout(() => {
@@ -612,7 +1777,7 @@
       }, 65);
       return () => clearTimeout(timer);
     }, [target, src]);
-    E3(() => {
+    E5(() => {
       const video = preview.current;
       return () => {
         video.removeAttribute("src");
@@ -679,35 +1844,40 @@
       /* @__PURE__ */ React.createElement("time", null, timestamp(target || 0))
     ));
   }
-  function VideoPlayer({ id, t, startTime = 0, catalog = false, startShots = false, close = void 0 }) {
-    const [shots, enable] = S3(startShots);
-    const [failed, setFailed] = S3(false), [playing, play] = S3(false), [duration, length] = S3(0), [position, seek] = S3(0);
-    const [volume, level] = S3(1), [muted, mute] = S3(false), [full, expand] = S3(false);
-    const player = React.useRef(null), box = React.useRef(null);
+  function VideoPlayer({ id, t, startTime = 0, catalog = false, startShots = false, close = void 0, rotation = null, startMuted = false }) {
+    const [shots, enable] = S5(startShots);
+    const [failed, setFailed] = S5(false), [playing, play] = S5(false), [duration, length] = S5(0), [position, seek] = S5(0);
+    const [volume, level] = S5(1), [muted, mute] = S5(startMuted), [full, expand] = S5(false);
+    const local = React.useRef(null), box = React.useRef(null);
+    const player = rotation?.player || local;
+    usePlayback(player, id, api, !!rotation && !rotation.held);
     const src = (catalog ? "/api/source?id=" : "/api/play?id=") + id;
     React.useLayoutEffect(() => {
-      if (catalog && !startShots) {
+      if (startMuted) player.current.muted = true;
+      if (catalog && !startShots && !rotation) {
         player.current.play().catch((e) => {
           if (!["AbortError", "NotAllowedError"].includes(e.name)) setFailed(true);
         });
       }
     }, [catalog, startShots, startTime]);
     const custom = window.matchMedia("(any-hover: hover)").matches;
-    E3(() => {
+    E5(() => {
       const video = player.current;
       const changed = () => expand(document.fullscreenElement === box.current);
       document.addEventListener("fullscreenchange", changed);
       return () => {
         document.removeEventListener("fullscreenchange", changed);
-        video.pause();
-        video.removeAttribute("src");
-        video.load();
+        if (!rotation) {
+          video.pause();
+          video.removeAttribute("src");
+          video.load();
+        }
       };
     }, []);
     function toggle() {
       const v = player.current;
       if (v.paused) v.play().catch((e) => {
-        if (e.name !== "AbortError") setFailed(true);
+        if (e.name !== "AbortError" && !rotation) setFailed(true);
       });
       else v.pause();
     }
@@ -716,16 +1886,42 @@
       else if (document.fullscreenEnabled) box.current.requestFullscreen();
       else player.current.webkitEnterFullscreen?.();
     }
+    const burstButton = React.useRef(null);
+    const canCapture = !failed && (!rotation || rotation.ready && rotation.held);
+    function photograph() {
+      const video = player.current;
+      video.pause();
+      const at = video.currentTime;
+      if (document.fullscreenElement === box.current) document.exitFullscreen();
+      enable({ at });
+    }
+    E5(() => {
+      if (!canCapture || !duration) return;
+      const shortcut = (e) => {
+        if (e.key.toLowerCase() !== "f" || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.target.closest?.("input:not([type=range]),textarea,select,[contenteditable]")) return;
+        const dialogs = document.querySelectorAll("dialog[open]");
+        if (dialogs.length && !dialogs[dialogs.length - 1].contains(box.current)) return;
+        e.preventDefault();
+        if (shots) {
+          if (document.fullscreenElement === box.current) document.exitFullscreen();
+          burstButton.current?.click();
+        } else photograph();
+      };
+      window.addEventListener("keydown", shortcut);
+      return () => window.removeEventListener("keydown", shortcut);
+    }, [shots, canCapture, duration]);
     const action = playing ? t("Pausa", "Pause") : t("Riproduci", "Play");
     const audio = muted || !volume ? t("Attiva audio", "Unmute") : t("Disattiva audio", "Mute");
-    return /* @__PURE__ */ React.createElement("div", { className: "daily-player", ref: box }, /* @__PURE__ */ React.createElement(
+    return /* @__PURE__ */ React.createElement("div", { className: "daily-player", ref: box }, rotation && !shots && rotation.controls, /* @__PURE__ */ React.createElement(
       "video",
       {
         ref: player,
-        src,
+        hidden: rotation && !rotation.ready,
+        src: rotation ? void 0 : src,
         controls: !custom,
         playsInline: true,
-        preload: "metadata",
+        preload: rotation ? "auto" : "metadata",
         onClick: custom ? toggle : void 0,
         onDoubleClick: custom ? fullscreen : void 0,
         onPlay: () => play(true),
@@ -736,7 +1932,9 @@
           level(e.currentTarget.volume);
           mute(e.currentTarget.muted);
         },
-        onError: () => setFailed(true),
+        onError: () => {
+          if (!rotation) setFailed(true);
+        },
         onLoadedMetadata: (e) => {
           const video = e.currentTarget;
           if (startTime > 0) video.currentTime = startTime;
@@ -744,7 +1942,7 @@
         },
         "aria-label": catalog ? "Video" : t("Video del giorno", "Video of the day")
       }
-    ), custom && /* @__PURE__ */ React.createElement("div", { className: "play-controls" }, /* @__PURE__ */ React.createElement(Timeline, { player, src, duration, position, t }), /* @__PURE__ */ React.createElement("button", { title: action, "aria-label": action, onClick: toggle }, playing ? "\u2161" : "\u25B6"), /* @__PURE__ */ React.createElement("time", null, timestamp(position), " / ", timestamp(duration)), /* @__PURE__ */ React.createElement("button", { title: audio, "aria-label": audio, onClick: () => {
+    ), custom && (!rotation || rotation.ready) && /* @__PURE__ */ React.createElement("div", { className: "play-controls" }, /* @__PURE__ */ React.createElement(Timeline, { player, src, duration, position, t }), /* @__PURE__ */ React.createElement("button", { title: action, "aria-label": action, onClick: toggle }, playing ? "\u2161" : "\u25B6"), /* @__PURE__ */ React.createElement("time", null, timestamp(position), " / ", timestamp(duration)), /* @__PURE__ */ React.createElement("button", { title: audio, "aria-label": audio, onClick: () => {
       const v = player.current;
       if (!v.volume) {
         v.volume = 1;
@@ -764,14 +1962,14 @@
           player.current.muted = false;
         }
       }
-    ), /* @__PURE__ */ React.createElement("button", { "aria-label": full ? t("Esci da schermo intero", "Exit fullscreen") : t("Schermo intero", "Fullscreen"), onClick: fullscreen }, "\u26F6")), !failed && (shots ? /* @__PURE__ */ React.createElement(Shots, { src, duration, player, t, close: close || (() => enable(false)) }) : /* @__PURE__ */ React.createElement("button", { className: "capture", onClick: () => enable(true) }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture"))), failed && /* @__PURE__ */ React.createElement("p", { role: "alert" }, t("File non disponibile o formato non supportato dal browser. Prova un altro video.", "File unavailable or unsupported by your browser. Try another video.")));
+    ), /* @__PURE__ */ React.createElement("button", { "aria-label": full ? t("Esci da schermo intero", "Exit fullscreen") : t("Schermo intero", "Fullscreen"), onClick: fullscreen }, "\u26F6")), !failed && (!rotation || rotation.ready) && (shots ? /* @__PURE__ */ React.createElement(Shots, { burstButton, initialBurst: shots.at, src, duration, player, t, close: close || (() => enable(false)) }) : /* @__PURE__ */ React.createElement("div", { className: "player-actions" }, /* @__PURE__ */ React.createElement(SaveMoment, { player, id, api, t, timestamp }), canCapture && /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !duration, "aria-keyshortcuts": "F", onClick: photograph }, "\u25A3 ", t("Fotografo", "Photographer"), " ", /* @__PURE__ */ React.createElement("kbd", null, "F")), canCapture && /* @__PURE__ */ React.createElement("button", { className: "capture open-shots", onClick: () => enable(true) }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")))), failed && /* @__PURE__ */ React.createElement("p", { role: "alert" }, t("File non disponibile o formato non supportato dal browser. Prova un altro video.", "File unavailable or unsupported by your browser. Try another video.")));
   }
   function canPlay(video) {
     return video.available === "1" && ["online", "scanning"].includes(video.status);
   }
   function App() {
-    const [drawing, draw] = S3(null);
-    const [studio, inspect] = S3(null);
+    const [drawing, draw] = S5(null);
+    const [studio, inspect] = S5(null);
     function poses(source = null) {
       document.querySelectorAll(".daily-player>video").forEach((v2) => v2.pause());
       toggle(false);
@@ -781,9 +1979,9 @@
       document.querySelectorAll(".daily-player>video").forEach((v2) => v2.pause());
       inspect({ ...video, startShots });
     }
-    const [lang, setLang] = S3(localStorage.lang === "en" ? 1 : 0), t = (it, en) => lang ? en : it;
-    const [privacy, hide] = S3(localStorage.privacy === "1"), [menu, toggle] = S3(false), [state, set] = S3(null), [err, error] = S3(""), [q, query] = S3(initial), [rows, items] = S3([]), [rev, reload] = S3(0);
-    const [daily, setDaily] = S3(null), [changing, setChanging] = S3(false);
+    const [lang, setLang] = S5(localStorage.lang === "en" ? 1 : 0), t = (it, en) => lang ? en : it;
+    const [privacy, hide] = S5(localStorage.privacy === "1"), [menu, toggle] = S5(false), [state, set] = S5(null), [err, error] = S5(""), [q, query] = S5(initial2), [rows, items] = S5([]), [rev, reload] = S5(0);
+    const [daily, setDaily] = S5(null), [changing, setChanging] = S5(false);
     async function shuffle() {
       setChanging(true);
       try {
@@ -792,7 +1990,7 @@
         setChanging(false);
       }
     }
-    E3(() => {
+    E5(() => {
       if (privacy || q.view !== "home" || state?.busy) return;
       let alive = true, timer;
       async function loadDaily() {
@@ -812,10 +2010,15 @@
         clearTimeout(timer);
       };
     }, [q.view, privacy, rev, state?.busy]);
+    E5(() => {
+      const failed = () => error(t("Salvataggio della cronologia non riuscito.", "Could not save playback history."));
+      window.addEventListener("playback-error", failed);
+      return () => window.removeEventListener("playback-error", failed);
+    }, [lang]);
     const refresh = () => reload((n) => n + 1);
     function go(view, extra = {}) {
       inspect(null);
-      query({ ...initial, view, ...extra });
+      query({ ...initial2, view, ...extra });
       items([]);
       toggle(false);
       error("");
@@ -829,11 +2032,22 @@
         error("");
         await api(action, body);
         refresh();
+        if (action === "history" || action === "clearHistory") channel.current?.postMessage("history");
       } catch (e) {
         fail(e);
       }
     }
-    E3(() => {
+    const channel = React.useRef(null);
+    E5(() => {
+      if (!window.BroadcastChannel) return;
+      const updates = new BroadcastChannel("vicevault-settings");
+      channel.current = updates;
+      updates.onmessage = (event) => {
+        if (event.data === "history") refresh();
+      };
+      return () => updates.close();
+    }, []);
+    E5(() => {
       const key = (e) => {
         if (e.altKey && e.code === "KeyP") {
           e.preventDefault();
@@ -845,11 +2059,11 @@
       window.addEventListener("keydown", key);
       return () => window.removeEventListener("keydown", key);
     }, []);
-    E3(() => {
+    E5(() => {
       document.documentElement.lang = lang ? "en" : "it";
       localStorage.lang = lang ? "en" : "it";
     }, [lang]);
-    E3(() => {
+    E5(() => {
       let alive = true, timer;
       async function sync() {
         try {
@@ -867,8 +2081,13 @@
         clearTimeout(timer);
       };
     }, [rev]);
-    E3(() => {
-      if (privacy || q.view === "libraries") return;
+    E5(() => {
+      if (q.view !== "moments") return;
+      window.addEventListener("moment-saved", refresh);
+      return () => window.removeEventListener("moment-saved", refresh);
+    }, [q.view]);
+    E5(() => {
+      if (privacy || q.view === "wall" || q.view === "roulette" || q.view === "explore" || q.view === "libraries") return;
       let alive = true;
       const id = setTimeout(() => api("list", q).then((data) => {
         if (alive) items(data);
@@ -885,14 +2104,34 @@
     const v = q.view, libs = state?.libraries || [], stats = state?.stats;
     if (privacy) return /* @__PURE__ */ React.createElement("main", { className: "privacy" }, /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement(Brand, null), /* @__PURE__ */ React.createElement("h1", null, "Privacy Mode"), /* @__PURE__ */ React.createElement("p", null, t("Protezione visiva. Il catalogo resta accessibile.", "Visual protection. The catalog remains accessible.")), /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: () => hide(false) }, t("Mostra catalogo", "Show catalog"), " \xB7 Alt P")));
     const manage = /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: () => go("libraries") }, /* @__PURE__ */ React.createElement(I, { n: "libraries" }), t("Gestisci librerie", "Manage libraries"));
-    return /* @__PURE__ */ React.createElement("div", { className: "shell" }, drawing && /* @__PURE__ */ React.createElement(Drawing, { Player: VideoPlayer, initial: drawing.source, close: () => draw(null), api, t }), studio && /* @__PURE__ */ React.createElement(Modal, { label: studio.name, close: () => inspect(null) }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, studio.name), /* @__PURE__ */ React.createElement("button", { onClick: () => inspect(null) }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement(VideoPlayer, { key: studio.id, id: studio.id, t, catalog: true, startShots: studio.startShots, close: studio.startShots ? () => inspect(null) : void 0 })), /* @__PURE__ */ React.createElement("aside", { className: menu ? "open" : "" }, /* @__PURE__ */ React.createElement(Brand, null), /* @__PURE__ */ React.createElement("small", null, t("ESPLORA", "EXPLORE")), Object.keys(names).map((n, i) => /* @__PURE__ */ React.createElement(React.Fragment, { key: n }, i === 4 && /* @__PURE__ */ React.createElement("small", null, t("PERSONALE", "PERSONAL")), /* @__PURE__ */ React.createElement("button", { className: v === n ? "on" : "", onClick: () => go(n) }, /* @__PURE__ */ React.createElement(I, { n }), names[n][lang]))), /* @__PURE__ */ React.createElement("button", { onClick: () => poses() }, "\u270E ", t("Disegnatore", "Drawing mode")), /* @__PURE__ */ React.createElement("footer", null, "\u25CF LOCAL ONLY", /* @__PURE__ */ React.createElement("br", null), "127.0.0.1")), /* @__PURE__ */ React.createElement("main", null, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("button", { className: "mobile", "aria-label": "Menu", onClick: () => toggle(!menu) }, /* @__PURE__ */ React.createElement(I, { n: "menu" })), /* @__PURE__ */ React.createElement("label", { className: "search" }, /* @__PURE__ */ React.createElement(I, { n: "search" }), /* @__PURE__ */ React.createElement("input", { type: "search", value: q.search, placeholder: t("Cerca video, soggetti, tag\u2026", "Search videos, subjects, tags\u2026"), onChange: (e) => {
+    return /* @__PURE__ */ React.createElement(History.Provider, { value: state?.history }, /* @__PURE__ */ React.createElement("div", { className: "shell" }, drawing && /* @__PURE__ */ React.createElement(Drawing, { Player: VideoPlayer, initial: drawing.source, close: () => draw(null), api, t }), studio && /* @__PURE__ */ React.createElement(Modal, { label: studio.name, close: () => inspect(null) }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, studio.name), /* @__PURE__ */ React.createElement("button", { onClick: () => inspect(null) }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement(VideoPlayer, { key: studio.id, id: studio.id, t, catalog: true, startMuted: studio.startMuted, startTime: studio.time, startShots: studio.startShots, close: studio.startShots ? () => inspect(null) : void 0 })), /* @__PURE__ */ React.createElement("aside", { className: menu ? "open" : "" }, /* @__PURE__ */ React.createElement(Brand, null), /* @__PURE__ */ React.createElement("small", null, t("CATALOGO", "CATALOG")), Object.keys(names).map((n) => /* @__PURE__ */ React.createElement(React.Fragment, { key: n }, n === "likes" && /* @__PURE__ */ React.createElement("small", null, t("PERSONALE", "PERSONAL")), /* @__PURE__ */ React.createElement("button", { className: v === n ? "on" : "", onClick: () => go(n) }, /* @__PURE__ */ React.createElement(I, { n }), names[n][lang]))), /* @__PURE__ */ React.createElement("button", { onClick: () => poses() }, "\u270E ", t("Disegnatore", "Drawing mode")), /* @__PURE__ */ React.createElement("footer", null, "\u25CF LOCAL ONLY", /* @__PURE__ */ React.createElement("br", null), "127.0.0.1")), /* @__PURE__ */ React.createElement("main", null, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("button", { className: "mobile", "aria-label": "Menu", onClick: () => toggle(!menu) }, /* @__PURE__ */ React.createElement(I, { n: "menu" })), /* @__PURE__ */ React.createElement("label", { className: "search" }, /* @__PURE__ */ React.createElement(I, { n: "search" }), /* @__PURE__ */ React.createElement("input", { type: "search", value: q.search, placeholder: t("Cerca video, soggetti, tag\u2026", "Search videos, subjects, tags\u2026"), onChange: (e) => {
       const search = e.target.value;
-      if (v === "home" || v === "libraries") go("videos", { search });
+      if (v === "home" || v === "wall" || v === "roulette" || v === "explore" || v === "libraries") go("videos", { search });
       else update({ search });
-    } })), language, /* @__PURE__ */ React.createElement("button", { title: "Privacy Mode \xB7 Alt P", "aria-label": "Privacy Mode", onClick: () => hide(true) }, /* @__PURE__ */ React.createElement(I, { n: "privacy" }))), /* @__PURE__ */ React.createElement("article", null, alert, state?.busy && /* @__PURE__ */ React.createElement("p", { role: "status" }, t("Scansione in corso\u2026", "Scanning\u2026")), v === "home" && /* @__PURE__ */ React.createElement("section", { className: "hero" }, /* @__PURE__ */ React.createElement("div", { className: "dial" }, /* @__PURE__ */ React.createElement("img", { src: "vault.svg", alt: "" })), /* @__PURE__ */ React.createElement("small", null, "VICEVAULT \xA0 / \xA0 01"), /* @__PURE__ */ React.createElement("h1", null, t("Il tuo archivio", "Your archive"), /* @__PURE__ */ React.createElement("em", null, ".")), /* @__PURE__ */ React.createElement("p", null, stats?.total || 0, " video \xB7 ", size(stats?.bytes || "0"), " \xB7 ", stats?.likes || 0, " ", t("preferiti", "favorites")), manage), v === "home" && daily && /* @__PURE__ */ React.createElement("section", { className: "line daily", "aria-live": "polite" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("small", null, t("Video del giorno", "Video of the day")), /* @__PURE__ */ React.createElement("h2", null, daily.name), /* @__PURE__ */ React.createElement("span", null, daily.subject || t("Senza soggetto", "Unassigned"), " \xB7 ", size(daily.bytes))), /* @__PURE__ */ React.createElement("button", { onClick: () => poses(daily) }, "\u270E ", t("Disegnatore", "Drawing mode")), daily.another && /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: changing || state?.busy, onClick: shuffle }, "\u21BB ", t("Mostra un altro", "Show another")), !studio && /* @__PURE__ */ React.createElement(VideoPlayer, { key: daily.id, id: daily.id, t })), /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("h2", null, v === "home" ? t("Aggiunti di recente", "Recently added") : q.tag || q.subject || names[v][lang]), v === "home" ? /* @__PURE__ */ React.createElement("button", { onClick: () => go("videos") }, t("Vedi tutti", "View all"), " \u2192") : ["videos", "likes", "dislikes"].includes(v) && /* @__PURE__ */ React.createElement("select", { "aria-label": "Sort", value: q.sort, onChange: (e) => update({ sort: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("Recenti", "Recent")), /* @__PURE__ */ React.createElement("option", { value: "name" }, "A \u2013 Z"), /* @__PURE__ */ React.createElement("option", { value: "size" }, t("Dimensione", "Size")), /* @__PURE__ */ React.createElement("option", { value: "mtime" }, t("Modifica", "Modified")))), (q.subject || q.tag) && /* @__PURE__ */ React.createElement("button", { onClick: () => go("videos") }, "\xD7 ", t("Rimuovi filtro", "Clear filter")), v === "libraries" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("section", { className: "box" }, /* @__PURE__ */ React.createElement("h3", null, t("Directory autorizzate", "Authorized directories")), /* @__PURE__ */ React.createElement("p", null, t("Indica le directory all\u2019avvio. Esempio", "Specify directories at startup. Example")), /* @__PURE__ */ React.createElement("code", null, './start.sh "/mnt/disco1/video"'), state?.allowed.filter((path) => !libs.some((l) => l.path === path)).map((path) => /* @__PURE__ */ React.createElement("div", { key: path, className: "line" }, /* @__PURE__ */ React.createElement("b", null, path), /* @__PURE__ */ React.createElement("button", { disabled: state.busy, className: "hot", onClick: () => act("add", { path }) }, "+ ", t("Aggiungi", "Add"))))), libs.map((l) => /* @__PURE__ */ React.createElement("section", { key: l.id, className: "box" }, /* @__PURE__ */ React.createElement("h3", null, l.path), /* @__PURE__ */ React.createElement("p", null, l.total, " video \xB7 ", l.status), /* @__PURE__ */ React.createElement("div", { className: "line" }, l.status === "offline" && /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: state.busy, onClick: () => confirm(t("Confermi che \xE8 la stessa libreria? I file con lo stesso percorso erediteranno tag e preferenze.", "Confirm this is the same library. Files at matching paths will inherit tags and ratings.") + "\n" + l.path) && act("reconnect", { id: l.id, path: l.path }) }, t("Ricollega", "Reconnect")), /* @__PURE__ */ React.createElement("button", { disabled: state.busy, onClick: () => act("scan", { id: l.id }) }, t("Riscansiona", "Rescan")), /* @__PURE__ */ React.createElement("button", { disabled: state.busy, onClick: () => confirm(t("Rimuovere libreria e preferenze dal catalogo? I file restano sul disco.", "Remove library and preferences from catalog? Files stay on disk.")) && act("remove", { id: l.id }) }, t("Rimuovi dal catalogo", "Remove from catalog"))))), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", defaultChecked: localStorage.privacy === "1", onChange: (e) => localStorage.privacy = e.target.checked ? "1" : "0" }), " Privacy Mode ", t("all\u2019apertura", "at startup"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, !rows.length && /* @__PURE__ */ React.createElement("section", { className: "empty" }, /* @__PURE__ */ React.createElement(I, { n: "videos" }), /* @__PURE__ */ React.createElement("h3", null, libs.length ? t("Nessun risultato", "No results") : t("La cassaforte \xE8 vuota", "The vault is empty")), !libs.length && manage), /* @__PURE__ */ React.createElement("div", { className: "grid" }, rows.slice(0, v === "home" ? 8 : 36).map((r, i) => v === "tags" || v === "subjects" ? /* @__PURE__ */ React.createElement("button", { key: i, className: "group", onClick: () => go("videos", v === "tags" ? { tag: r.name } : { subject: r.name, library: r.library }) }, v === "subjects" ? /* @__PURE__ */ React.createElement(SubjectCover, { key: r.cover, id: r.cover }) : /* @__PURE__ */ React.createElement(I, { n: v }), /* @__PURE__ */ React.createElement("b", null, r.name), " ", r.total, /* @__PURE__ */ React.createElement("small", null, r.path)) : /* @__PURE__ */ React.createElement("section", { className: "card", key: r.id }, /* @__PURE__ */ React.createElement("button", { className: "card-play", disabled: !canPlay(r), "aria-label": t("Riproduci ", "Play ") + r.name, title: r.name, onClick: () => openStudio(r) }, /* @__PURE__ */ React.createElement("span", { className: "cover c" + +r.id % 4 }, /* @__PURE__ */ React.createElement(I, { n: "videos" }), /* @__PURE__ */ React.createElement("small", null, canPlay(r) ? r.name.split(".").pop() : "OFFLINE", " \xB7 ", size(r.bytes))), /* @__PURE__ */ React.createElement("span", { className: "card-title" }, r.name)), /* @__PURE__ */ React.createElement("p", null, r.subject || t("Senza soggetto", "Unassigned")), /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !canPlay(r), onClick: () => openStudio(r, true) }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")), /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !canPlay(r), onClick: () => poses(r) }, "\u270E ", t("Disegnatore", "Drawing mode")), /* @__PURE__ */ React.createElement("div", { className: "actions" }, [1, -1].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, className: +r.rating === n ? "on" : "", title: names[n === 1 ? "likes" : "dislikes"][lang], onClick: () => act("rate", { id: r.id, rating: +r.rating === n ? 0 : n }) }, /* @__PURE__ */ React.createElement(I, { n: n === 1 ? "likes" : "dislikes" }))), /* @__PURE__ */ React.createElement("button", { title: "Tag", onClick: () => {
+    } })), language, /* @__PURE__ */ React.createElement("button", { title: "Privacy Mode \xB7 Alt P", "aria-label": "Privacy Mode", onClick: () => hide(true) }, /* @__PURE__ */ React.createElement(I, { n: "privacy" }))), /* @__PURE__ */ React.createElement("article", null, alert, state?.busy && /* @__PURE__ */ React.createElement("p", { role: "status" }, t("Scansione in corso\u2026", "Scanning\u2026")), v === "home" && /* @__PURE__ */ React.createElement("section", { className: "hero" }, /* @__PURE__ */ React.createElement("div", { className: "dial" }, /* @__PURE__ */ React.createElement("img", { src: "vault.svg", alt: "" })), /* @__PURE__ */ React.createElement("small", null, "VICEVAULT \xA0 / \xA0 01"), /* @__PURE__ */ React.createElement("h1", null, t("Il tuo archivio", "Your archive"), /* @__PURE__ */ React.createElement("em", null, ".")), /* @__PURE__ */ React.createElement("p", null, stats?.total || 0, " video \xB7 ", size(stats?.bytes || "0"), " \xB7 ", stats?.likes || 0, " ", t("preferiti", "favorites")), manage), v === "home" && daily && /* @__PURE__ */ React.createElement("section", { className: "line daily", "aria-live": "polite" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("small", null, t("Video del giorno", "Video of the day")), /* @__PURE__ */ React.createElement("h2", null, daily.name), /* @__PURE__ */ React.createElement("span", null, daily.subject || t("Senza soggetto", "Unassigned"), " \xB7 ", size(daily.bytes))), /* @__PURE__ */ React.createElement("button", { onClick: () => poses(daily) }, "\u270E ", t("Disegnatore", "Drawing mode")), daily.another && /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: changing || state?.busy, onClick: shuffle }, "\u21BB ", t("Mostra un altro", "Show another")), !studio && /* @__PURE__ */ React.createElement(VideoPlayer, { key: daily.id, id: daily.id, t })), v === "home" && /* @__PURE__ */ React.createElement(Discover, { api, t, open: openStudio, go, history: state?.history, rev, busy: state?.busy, timestamp, Cover: SubjectCover }), /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("h2", null, v === "home" ? t("Aggiunti di recente", "Recently added") : q.tag || q.subject || names[v][lang]), v === "home" ? /* @__PURE__ */ React.createElement("button", { onClick: () => go("videos") }, t("Vedi tutti", "View all"), " \u2192") : ["videos", "likes", "dislikes"].includes(v) && /* @__PURE__ */ React.createElement("select", { "aria-label": "Sort", value: q.sort, onChange: (e) => update({ sort: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, t("Recenti", "Recent")), /* @__PURE__ */ React.createElement("option", { value: "name" }, "A \u2013 Z"), /* @__PURE__ */ React.createElement("option", { value: "size" }, t("Dimensione", "Size")), /* @__PURE__ */ React.createElement("option", { value: "mtime" }, t("Modifica", "Modified")))), (q.subject || q.tag) && /* @__PURE__ */ React.createElement("button", { onClick: () => go("videos") }, "\xD7 ", t("Rimuovi filtro", "Clear filter")), v === "wall" ? /* @__PURE__ */ React.createElement(VideoWall, { api, t, open: openStudio, suspended: !!drawing || !!studio, manage }) : v === "roulette" ? /* @__PURE__ */ React.createElement(Roulette, { suspended: !!drawing, Player: VideoPlayer, api, t, manage }) : v === "explore" ? /* @__PURE__ */ React.createElement(Explore, { api, open: openStudio, t, timestamp, paused: !!studio || !!drawing, manage }) : v === "libraries" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(HistorySettings, { history: state?.history, t, act }), /* @__PURE__ */ React.createElement("section", { className: "box" }, /* @__PURE__ */ React.createElement("h3", null, t("Directory autorizzate", "Authorized directories")), /* @__PURE__ */ React.createElement("p", null, t("Indica le directory all\u2019avvio. Esempio", "Specify directories at startup. Example")), /* @__PURE__ */ React.createElement("code", null, './start.sh "/mnt/disco1/video"'), state?.allowed.filter((path) => !libs.some((l) => l.path === path)).map((path) => /* @__PURE__ */ React.createElement("div", { key: path, className: "line" }, /* @__PURE__ */ React.createElement("b", null, path), /* @__PURE__ */ React.createElement("button", { disabled: state.busy, className: "hot", onClick: () => act("add", { path }) }, "+ ", t("Aggiungi", "Add"))))), libs.map((l) => /* @__PURE__ */ React.createElement("section", { key: l.id, className: "box" }, /* @__PURE__ */ React.createElement("h3", null, l.path), /* @__PURE__ */ React.createElement("p", null, l.total, " video \xB7 ", l.status), /* @__PURE__ */ React.createElement("div", { className: "line" }, l.status === "offline" && /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: state.busy, onClick: () => confirm(t("Confermi che \xE8 la stessa libreria? I file con lo stesso percorso erediteranno tag e preferenze.", "Confirm this is the same library. Files at matching paths will inherit tags and ratings.") + "\n" + l.path) && act("reconnect", { id: l.id, path: l.path }) }, t("Ricollega", "Reconnect")), /* @__PURE__ */ React.createElement("button", { disabled: state.busy, onClick: () => act("scan", { id: l.id }) }, t("Riscansiona", "Rescan")), /* @__PURE__ */ React.createElement("button", { disabled: state.busy, onClick: () => confirm(t("Rimuovere libreria, preferenze e momenti dal catalogo? I file restano sul disco.", "Remove library, preferences and saved moments from catalog? Files stay on disk.")) && act("remove", { id: l.id }) }, t("Rimuovi dal catalogo", "Remove from catalog"))))), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", defaultChecked: localStorage.privacy === "1", onChange: (e) => localStorage.privacy = e.target.checked ? "1" : "0" }), " Privacy Mode ", t("all\u2019apertura", "at startup"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, !rows.length && /* @__PURE__ */ React.createElement("section", { className: "empty" }, /* @__PURE__ */ React.createElement(I, { n: "videos" }), /* @__PURE__ */ React.createElement("h3", null, v === "moments" && !q.search ? t("Usa \u2605 Salva momento nel lettore per ritrovare qui le tue scene.", "Use \u2605 Save moment in the player to find your scenes here.") : libs.length ? t("Nessun risultato", "No results") : t("La cassaforte \xE8 vuota", "The vault is empty")), !libs.length && manage), v === "moments" ? /* @__PURE__ */ React.createElement(
+      Moments,
+      {
+        rows,
+        t,
+        canPlay,
+        open: openStudio,
+        timestamp,
+        paused: !!studio || !!drawing,
+        remove: async (row) => {
+          if (!confirm(t("Rimuovere il momento salvato?", "Remove this saved moment?"))) return;
+          try {
+            await api("removeMoment", { id: row.moment });
+            if (rows.length === 1 && q.page > 0) update({ page: q.page - 1 });
+            else refresh();
+          } catch (e) {
+            fail(e);
+          }
+        }
+      }
+    ) : /* @__PURE__ */ React.createElement("div", { className: "grid" }, rows.slice(0, v === "home" ? 8 : 36).map((r, i) => v === "tags" || v === "subjects" ? /* @__PURE__ */ React.createElement("button", { key: i, className: "group", onClick: () => go("videos", v === "tags" ? { tag: r.name } : { subject: r.name, library: r.library }) }, v === "subjects" ? /* @__PURE__ */ React.createElement(SubjectCover, { key: r.cover, id: r.cover }) : /* @__PURE__ */ React.createElement(I, { n: v }), /* @__PURE__ */ React.createElement("b", null, r.name), " ", r.total, /* @__PURE__ */ React.createElement("small", null, r.path)) : /* @__PURE__ */ React.createElement("section", { className: "card", key: r.id }, /* @__PURE__ */ React.createElement("button", { className: "card-play", disabled: !canPlay(r), "aria-label": t("Riproduci ", "Play ") + r.name, title: r.name, onClick: () => openStudio(r) }, /* @__PURE__ */ React.createElement("span", { className: "cover c" + +r.id % 4 }, /* @__PURE__ */ React.createElement(I, { n: "videos" }), /* @__PURE__ */ React.createElement("small", null, canPlay(r) ? r.name.split(".").pop() : "OFFLINE", " \xB7 ", size(r.bytes))), /* @__PURE__ */ React.createElement("span", { className: "card-title" }, r.name)), /* @__PURE__ */ React.createElement("p", null, r.subject || t("Senza soggetto", "Unassigned")), /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !canPlay(r), onClick: () => openStudio(r, true) }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")), /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !canPlay(r), onClick: () => poses(r) }, "\u270E ", t("Disegnatore", "Drawing mode")), /* @__PURE__ */ React.createElement("div", { className: "actions" }, [1, -1].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, className: +r.rating === n ? "on" : "", title: names[n === 1 ? "likes" : "dislikes"][lang], onClick: () => act("rate", { id: r.id, rating: +r.rating === n ? 0 : n }) }, /* @__PURE__ */ React.createElement(I, { n: n === 1 ? "likes" : "dislikes" }))), /* @__PURE__ */ React.createElement("button", { title: "Tag", onClick: () => {
       const s = prompt(t("Tag manuali separati da virgole", "Comma-separated manual tags"), r.manual);
       if (s !== null) act("tags", { id: r.id, tags: s.split(",") });
-    } }, /* @__PURE__ */ React.createElement(I, { n: "tags" }), " +")), [r.manual, r.auto].map((s, k) => s && s.split(",").map((tag) => /* @__PURE__ */ React.createElement("button", { className: "tag t" + k, key: k + tag, onClick: () => go("videos", { tag }) }, k ? "#" : "+", tag)))))), v !== "home" && (q.page > 0 || rows.length > 36) && /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("button", { disabled: !q.page, onClick: () => update({ page: q.page - 1 }) }, "\u2190"), q.page + 1, /* @__PURE__ */ React.createElement("button", { disabled: rows.length <= 36, onClick: () => update({ page: q.page + 1 }) }, "\u2192"))))));
+    } }, /* @__PURE__ */ React.createElement(I, { n: "tags" }), " +")), [r.manual, r.auto].map((s, k) => s && s.split(",").map((tag) => /* @__PURE__ */ React.createElement("button", { className: "tag t" + k, key: k + tag, onClick: () => go("videos", { tag }) }, k ? "#" : "+", tag)))))), v !== "home" && (q.page > 0 || rows.length > 36) && /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("button", { disabled: !q.page, onClick: () => update({ page: q.page - 1 }) }, "\u2190"), q.page + 1, /* @__PURE__ */ React.createElement("button", { disabled: rows.length <= 36, onClick: () => update({ page: q.page + 1 }) }, "\u2192")))))));
   }
   ReactDOM.render(/* @__PURE__ */ React.createElement(App, null), document.getElementById("root"));
 })();

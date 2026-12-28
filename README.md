@@ -22,13 +22,74 @@ In Soggetti, la copertina viene letta dalla cartella del soggetto nella libreria
 
 In Home, **Video del giorno** propone un video disponibile, esclusi i «Non mi piace». **Mostra un altro** compare quando ci sono alternative. La scelta è condivisa da tutto il catalogo e resta salvata fino alla mezzanotte locale, salvo rimozione, indisponibilità o voto negativo.
 
+Nel lettore premi **★ Salva momento** per conservare la posizione corrente. In **Momenti** puoi cercare le scene per nome o tag, riaprirle dalla miniatura e rimuoverle singolarmente. La raccolta è indipendente dai voti sui video. Il catalogo salva il minutaggio in millisecondi e rigenera le miniature in memoria. I momenti restano elencati con il disco offline. Seguono il percorso del video nella libreria, quindi dopo una rinomina non vengono trasferiti automaticamente e un file sostitutivo allo stesso percorso li eredita. Rimuovere una libreria dal catalogo cancella anche i suoi momenti.
+
+In **Esplora** scorri i fotogrammi casuali dei video disponibili, esclusi i «Non mi piace». Seleziona un fotogramma per riprodurre il video da quel punto. Chiudi il lettore con Esc o **Chiudi** per tornare alla griglia. **Rimescola** riparte da zero. Le miniature restano in memoria finché rimani nella vista. Servono file riproducibili dal browser.
+
 Il catalogo legge nomi, dimensioni e date. Il lettore usa i codec del browser, senza conversioni. I file vuoti della demo non sono riproducibili. I riquadri del catalogo sono segnaposto. Accesso LAN e cestino fisico non disponibili. Privacy Mode (Alt+P) nasconde la vista del dispositivo. L’avvio in privacy è configurabile in Librerie. Pulsante IT/EN per la lingua.
+
+## Riscopri il tuo archivio
+
+In Home trovi **Soggetto del giorno** e fino a dieci video casuali. **Rimescola** cambia i suggerimenti. Il soggetto resta lo stesso fino alla mezzanotte locale se ha ancora video disponibili. I suggerimenti escludono video offline e «Non mi piace».
+
+In **Librerie → Cronologia di visione**, attiva **Registra le visualizzazioni** per vedere anche queste sezioni quando ci sono risultati.
+
+- **Continua a guardare** riparte dall’ultima posizione se hai visto meno del 95% del video secondo la barra di avanzamento.
+- **Mai guardati** mostra i video senza riproduzioni registrate.
+- **Dimenticati da tempo** propone video che non apri da almeno 30 giorni.
+- **Preferiti che non guardi da mesi** propone i video con voto positivo che non apri da almeno 90 giorni.
+
+La cronologia è disattivata inizialmente. Quando è attiva, il catalogo locale conserva per ogni video soltanto data e ora dell’ultima visione, posizione e durata. Chi accede al catalogo può consultarle. Il lettore aggiorna la posizione ogni 10 secondi, alla pausa e alla chiusura. Le anteprime, le pose, la griglia Video Wall e la rotazione automatica di Roulette sono escluse. In Roulette la registrazione inizia con **Resta qui**.
+
+Disattivare la cronologia nasconde le sezioni personali e sospende le registrazioni. **Cancella cronologia** elimina i progressi dell’intero catalogo senza modificare voti, Momenti o file. La cancellazione lascia invariata l’impostazione di registrazione.
+
+## Video Wall
+
+Apri **Video Wall** per vedere quattro video in loop, senza audio, da punti casuali. Sono esclusi i video offline e i «Non mi piace». Se i file riproducibili sono pochi, lo stesso video può comparire più volte. **Rimescola** riparte da una nuova griglia 2 × 2. Un clic apre il lettore al punto scelto, con l’audio inizialmente disattivato. La griglia si ferma mentre guardi il video o cambi scheda.
+
+Dopo tre secondi di riproduzione fluida si abilita la griglia 3 × 3. Una nuova verifica su nove video permette di selezionare 4 × 4. Il browser misura la frequenza di aggiornamento dell’interfaccia e i fotogrammi persi, oppure l’avanzamento dei video quando i contatori non sono disponibili. Dopo due verifiche insufficienti consecutive o 20 secondi di caricamento incompleto, le griglie grandi si riducono di un livello.
+
+## Roulette
+
+Scegli **Roulette** nel menu, imposta 15, 30 o 60 secondi e premi **Avvia Roulette**. Il lettore sceglie un punto casuale di un video disponibile, esclude i «Non mi piace» e privilegia un video diverso dal precedente. Se il browser blocca l’avvio automatico, premi ▶.
+
+Il conto alla rovescia avanza con il video. Le pause e i salti nella timeline non consumano l’intervallo. Se il video termina prima, la rotazione passa subito al successivo. **Successivo** cambia subito scena. **Resta qui** lascia proseguire il video senza altri cambi e permette di aprire Modalità Scatti. **Riprendi rotazione** riavvia l’intervallo dal punto corrente. Puoi salvare un momento anche durante la rotazione.
 
 ## Modalità Disegnatore
 
 Apri **Disegnatore** dal menu per cambiare video a ogni posa, oppure da una scheda per restare su quel video. Puoi anche cercare un video nelle impostazioni. Il sorteggio esclude i video non disponibili e i «Non mi piace». Se possibile evita di ripetere il video precedente.
 
-Scegli da 1 a 86400 secondi e premi **Inizia**. Il fotogramma casuale resta fermo e senza audio per disegnare su carta. Puoi mettere in pausa, passare alla posa successiva con la freccia destra o tornare alle impostazioni. Durante il conto alla rovescia viene precaricata una sola posa successiva. Se il caricamento richiede più tempo, la posa corrente resta visibile fino al cambio. Premi **▶ Apri video** in alto oppure fai clic sul fotogramma per avviare il filmato dal momento mostrato. Con **Torna alla posa** ritrovi il fotogramma di riferimento e con **Riprendi** riavvii il timer dal tempo rimasto. La sessione continua fino alla chiusura. Cambiare scheda mette il timer in pausa. Nessun fotogramma viene salvato.
+Prima di iniziare, apri **Filtro soggetti** e seleziona uno o più nomi. Puoi cercare per soggetto o percorso della libreria. Senza selezione, il sorteggio comprende anche i video privi di soggetto. Se hai aperto il Disegnatore da un singolo video, premi **Usa video casuali** per mostrare il filtro. Con **Azzera filtro** puoi tornare alla scelta di un video fisso.
+
+**Avvisi sonori** è disattivato all’apertura. Puoi attivarlo e silenziarlo sia nelle impostazioni sia durante la sessione. Nelle fasi più lunghe di 5 secondi, un tono breve avverte quando ne restano 5. Due note ascendenti segnalano la nuova posa, il cambio di fase in Memoria o la fine della Scuola di disegno. Gli avvisi usano l’audio del browser e i video delle pose restano muti.
+
+Scegli un esercizio e premi **Inizia**.
+
+- **Libera** ripete pose da 1 a 86400 secondi fino alla chiusura.
+- **Scuola di disegno** propone 18 pose in 35 minuti di disegno, escluse pause e caricamenti. Le prime 10 durano 30 secondi ciascuna, le successive 5 durano 2 minuti, poi 2 da 5 minuti e una finale da 10 minuti. Al termine puoi ancora consultare la cronologia e salvare i riferimenti.
+- **Memoria** mostra una posa per 15 secondi e la nasconde per 60 secondi. Poi riappare la stessa immagine per il confronto, senza limite di tempo. Premi **Successiva** quando hai finito. La freccia destra anticipa il passaggio alla fase seguente.
+
+Il fotogramma casuale resta fermo e senza audio per disegnare su carta. Puoi mettere in pausa, passare alla posa successiva con la freccia destra o tornare alle impostazioni. Durante il conto alla rovescia viene precaricata una sola posa successiva. Se il caricamento richiede più tempo, la posa corrente resta visibile fino al cambio. Premi **▶ Apri video** in alto oppure fai clic sul fotogramma per avviare il filmato dal momento mostrato. Con **Torna alla posa** ritrovi il fotogramma di riferimento e con **Riprendi** riavvii il timer dal tempo rimasto. Cambiare scheda mette il timer in pausa. La cronologia dura fino alla chiusura della sessione o al ritorno alle impostazioni.
+
+Premi **B** o **Bianco e nero** per alternare colore e scala di grigi senza fermare il timer. La scelta vale per tutte le pose della sessione, inclusa la cronologia. Il lettore e i JPEG mantengono i colori originali.
+
+Premi **S** o **Silhouette** per ridurre la posa a due toni. Il Disegnatore stima la soglia di luminosità per ogni fotogramma e usa i bordi per scegliere il colore di sfondo. Regola **Soglia** per cambiare la separazione, **Inverti** per scambiare bianco e nero e **Auto** per azzerare le correzioni. Il filtro distingue le zone chiare da quelle scure, quindi può includere elementi dello sfondo. Premi di nuovo **S** per tornare alla vista precedente. Le regolazioni durano per la sessione e non modificano i JPEG.
+
+Premi **G** o **Griglia** per sovrapporre una guida alla posa. Scegli **3 × 3**, **4 × 4** o **8 × 8** per dividere i lati in parti uguali. **Quadretti** mantiene le celle quadrate anche nei video verticali. Regola **Opacità** per attenuare le linee. La guida si può combinare con Bianco e nero e Silhouette. Scompare durante il disegno a memoria e non compare nei JPEG.
+
+Premi **M** o **Specchio** per ribaltare orizzontalmente la posa. Premi di nuovo per tornare alla vista originale. La scelta vale anche per le pose successive e per la cronologia della sessione. Il lettore e i JPEG conservano l’orientamento originale.
+
+Per ingrandire fino a **8×**, usa la rotella sul dettaglio, allarga due dita sulla posa oppure premi **+** e **−**. Trascina per spostarti. Premi **0** o fai clic sulla percentuale per tornare alla vista intera. Un clic semplice apre ancora il video. La griglia segue lo zoom. Ogni cambio di posa ripristina la vista intera. Lo zoom lascia invariati i JPEG e il timer.
+
+Usa **Precedente**, **Successiva**, le frecce ← e → o il menu delle pose per rivedere i riferimenti. Il timer si ferma mentre sfogli la cronologia. **Torna alla posa** riporta alla posa più recente, poi **Riprendi** fa ripartire il conto alla rovescia.
+
+**★ Salva riferimento** aggiunge video e minutaggio a **Momenti**. Per conservare una copia del fotogramma anche senza il video originale, premi **↓ JPEG**. Il download mette in pausa il timer.
+
+## Fotografo
+
+Nel lettore o in Modalità Scatti premi **F** o **Fotografo**. In Roulette scegli prima **Resta qui**. Il video va in pausa e la galleria riceve fino a 11 scatti in ordine cronologico, uno ogni 100 ms da mezzo secondo prima a mezzo secondo dopo il punto scelto. Vicino agli estremi del video la raffica è più breve.
+
+Le stelle numerate indicano i tre scatti con la maggiore nitidezza stimata dal contrasto dei dettagli. A parità di punteggio ha la precedenza lo scatto più vicino al momento scelto. Sono già selezionati per il download. Puoi cambiare la selezione o ripetere la raffica. Gli scatti precedenti e le loro selezioni rimangono nella galleria temporanea fino al limite di 120 immagini.
 
 ## Modalità Scatti
 

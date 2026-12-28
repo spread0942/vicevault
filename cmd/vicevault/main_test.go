@@ -74,6 +74,32 @@ func TestCatalogHTTP(t *testing.T) {
 			t.Fatalf("play %d %q", w.Code, w.Body.String())
 		}
 	}
+	call("history", "{}", 400)
+	call("progress", `{"id":"1","ms":101,"duration":100,"revision":"0"}`, 400)
+	progress := func(revision, want string) {
+		t.Helper()
+		got := call("progress", `{"id":"1","ms":1000,"duration":5000,"revision":"`+revision+`"}`, 200)
+		if strings.TrimSpace(got) != want {
+			t.Fatal(got)
+		}
+	}
+	progress("0", "false")
+	call("history", `{"enabled":true}`, 200)
+	progress("1", "true")
+	if !strings.Contains(call("discover", "{}", 200), `"ms":"1000"`) {
+		t.Fatal("missing progress")
+	}
+	call("history", `{"enabled":false}`, 200)
+	progress("1", "false")
+	if strings.Contains(call("discover", "{}", 200), `"resume"`) {
+		t.Fatal("hidden history")
+	}
+	call("history", `{"enabled":true}`, 200)
+	call("clearHistory", "{}", 200)
+	progress("3", "false")
+	if len(d.q("SELECT * FROM playback")) != 0 {
+		t.Fatal("history restored after clear")
+	}
 	var pick, next row
 	must(json.Unmarshal([]byte(call("daily", "{}", 200)), &pick))
 	play("play", pick["id"], "same-origin", 206)
@@ -86,11 +112,48 @@ func TestCatalogHTTP(t *testing.T) {
 	d.q("UPDATE videos SET available=0 WHERE id=?", pick["id"])
 	play("source", pick["id"], "same-origin", 404)
 	d.q("UPDATE videos SET available=1 WHERE id=?", pick["id"])
+	d.q("UPDATE videos SET rating=-1 WHERE id=?", pick["id"])
+	var wall []row
+	must(json.Unmarshal([]byte(call("wall", "{}", 200)), &wall))
+	if len(wall) != 5 {
+		t.Fatal(wall)
+	}
+	seen := map[string]bool{}
+	for _, r := range wall {
+		if seen[r["id"]] || r["id"] == pick["id"] || r["name"] == "" {
+			t.Fatal(wall)
+		}
+		seen[r["id"]] = true
+	}
+	d.q("UPDATE videos SET rating=0 WHERE id=?", pick["id"])
 	var poses []row
 	must(json.Unmarshal([]byte(call("poses", `{"id":"`+pick["id"]+`"}`, 200)), &poses))
 	if len(poses) != 6 || poses[0]["id"] == pick["id"] {
 		t.Fatal(poses)
 	}
+	// The same subject name in two libraries must remain independently selectable.
+	d.q("INSERT INTO libraries(path,identity,status) VALUES('other','other','online')")
+	d.q(`INSERT INTO videos(library,path,name,subject,rating,available) VALUES
+ (2,'a','a','A',0,1),(2,'b','b','B',0,1),(2,'c','c','A',-1,1),
+ (2,'d','d','A',0,0),(2,'e','e','',0,1)`)
+	var groups []row
+	must(json.Unmarshal([]byte(call("poseSubjects", "{}", 200)), &groups))
+	if len(groups) != 3 || groups[0]["total"] != "6" || groups[1]["total"] != "1" || groups[1]["path"] != "other" {
+		t.Fatal(groups)
+	}
+	for ids, want := range map[string]int{`["7"]`: 1, `["7","8"]`: 2, `["999"]`: 0, `["1"]`: 6} {
+		must(json.Unmarshal([]byte(call("poses", `{"subjects":`+ids+`}`, 200)), &poses))
+		if len(poses) != want {
+			t.Fatal(ids, poses)
+		}
+		for _, p := range poses {
+			if want <= 2 && p["name"] != "a" && p["name"] != "b" {
+				t.Fatal(p)
+			}
+		}
+	}
+	call("poses", `{"subjects":["invalid"]}`, 400)
+	d.q("DELETE FROM libraries WHERE id=2")
 	var saved row
 	must(json.Unmarshal([]byte(call("daily", "{}", 200)), &saved))
 	if pick["id"] == "" || next["id"] == "" || pick["id"] == next["id"] || saved["id"] != next["id"] {
@@ -111,11 +174,30 @@ func TestCatalogHTTP(t *testing.T) {
 	if !strings.Contains(call("list", `{"view":"subjects"}`, 200), `"total":"6"`) {
 		t.Fatal("subjects")
 	}
+	call("saveMoment", `{"id":"1","ms":-1}`, 400)
+	call("saveMoment", `{"id":"1"}`, 400)
+	call("saveMoment", `{"id":"999","ms":0}`, 404)
+	call("saveMoment", `{"id":"1","ms":0}`, 200)
+	call("saveMoment", `{"id":"1","ms":12345}`, 200)
+	call("saveMoment", `{"id":"1","ms":12345}`, 200)
+	var moments []row
+	must(json.Unmarshal([]byte(call("list", `{"view":"moments","search":"manuale"}`, 200)), &moments))
+	if len(moments) != 2 || moments[0]["ms"] != "12345" || moments[1]["ms"] != "0" {
+		t.Fatal(moments)
+	}
+	call("removeMoment", `{"id":"`+moments[1]["moment"]+`"}`, 200)
 	must(os.Rename(lib, lib+"-offline"))
 	call("scan", `{"id":"1"}`, 200)
 	wait()
 	if !strings.Contains(call("state", "{}", 200), "offline") {
 		t.Fatal("offline")
+	}
+	call("saveMoment", `{"id":"1","ms":0}`, 404)
+	if strings.TrimSpace(call("wall", "{}", 200)) != "[]" {
+		t.Fatal("offline wall")
+	}
+	if !strings.Contains(call("list", `{"view":"moments"}`, 200), "offline") {
+		t.Fatal("missing offline moment")
 	}
 	must(os.Rename(lib+"-offline", lib))
 	d.q("UPDATE libraries SET identity='old'")
@@ -134,10 +216,13 @@ func TestCatalogHTTP(t *testing.T) {
 	if !strings.Contains(call("list", `{"tag":"manuale"}`, 200), "manuale") {
 		t.Fatal("restart")
 	}
+	if rows := d.q("SELECT ms FROM moments"); len(rows) != 1 || rows[0]["ms"] != "12345" {
+		t.Fatal(rows)
+	}
 	call("remove", `{"id":"1"}`, 200)
 	_, err := os.Stat(lib + "/A/sub/test_1080p.mp4")
 	must(err)
-	if len(d.q("SELECT * FROM videos")) != 0 {
+	if len(d.q("SELECT * FROM videos")) != 0 || len(d.q("SELECT * FROM moments")) != 0 {
 		t.Fatal("cascade")
 	}
 }

@@ -176,6 +176,37 @@ export function candidates(time:number,start:number,end:number){
  return [time,...[time-.15,time+.15].filter(t=>t>=start&&t<end)]
 }
 
+export function burstTimes(center:number,duration:number){
+ if(!Number.isFinite(center)||!Number.isFinite(duration)||duration<=0||center<0||center>duration)return []
+ // At end of playback seek just inside the last frame.
+ const at=center===duration?Math.max(0,duration-.001):center
+ const times=[]
+ for(let offset=-5;offset<=5;offset++){
+   const time=at+offset/10
+   if(time>=0&&time<duration)times.push(time)
+ }
+ return times
+}
+
+export function rankBurst(frames,center:number){
+ const ranked=[...frames].sort((a,b)=>b.score-a.score||Math.abs(a.time-center)-Math.abs(b.time-center))
+ const picks=ranked.slice(0,3)
+ return frames.map(frame=>{
+   const rank=picks.indexOf(frame)+1
+   return {...frame,rank,selected:rank>0}
+ })
+}
+
+export function measureDetail(video:HTMLVideoElement){
+ const ratio=Math.min(1,640/Math.max(video.videoWidth,video.videoHeight))
+ const w=Math.max(1,Math.round(video.videoWidth*ratio)),h=Math.max(1,Math.round(video.videoHeight*ratio))
+ const ctx=surface(w,h)
+ return ()=>{
+   ctx.drawImage(video,0,0,w,h)
+   return detail(ctx.getImageData(0,0,w,h).data,w,h)
+ }
+}
+
 export async function seekShot(video:HTMLVideoElement,times:number[],signal:AbortSignal){
  async function seek(time:number){
    signal.throwIfAborted()
@@ -187,14 +218,11 @@ export async function seekShot(video:HTMLVideoElement,times:number[],signal:Abor
  }
  let best=times[0]
  if(times.length>1){
-   const ratio=Math.min(1,640/Math.max(video.videoWidth,video.videoHeight))
-   const w=Math.max(1,Math.round(video.videoWidth*ratio)),h=Math.max(1,Math.round(video.videoHeight*ratio))
-   const ctx=surface(w,h)
+   const measure=measureDetail(video)
    let score=-1
    for(const time of times){
      await seek(time)
-     ctx.drawImage(video,0,0,w,h)
-     const value=detail(ctx.getImageData(0,0,w,h).data,w,h)
+     const value=measure()
      if(value>score){best=time;score=value}
    }
  }
@@ -202,7 +230,7 @@ export async function seekShot(video:HTMLVideoElement,times:number[],signal:Abor
  return best
 }
 
-export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal){
+export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal,at?:number,pick?:(duration:number)=>number){
  for(const source of sources){
    signal.throwIfAborted()
    try{
@@ -213,7 +241,8 @@ export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal
        await ready
      }
      if(!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth)continue
-     const time=Math.random()*Math.max(0,video.duration-.05)
+     const time=at??pick?.(video.duration)??Math.random()*Math.max(0,video.duration-.05)
+     if(time<0||time>=video.duration)continue
      if(time!==video.currentTime){
        video.currentTime=time
        await waitVideo(video,'seeked',signal)
@@ -227,8 +256,8 @@ export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal
 
 
 // Exactly one pending pose. Only the inactive video may be loaded or seeked.
-export function poseQueue(videos:HTMLVideoElement[],sources,show,status){
- let active=-1,previous='',pending=null,waiting=false,closed=false
+export function poseQueue(videos:HTMLVideoElement[],sources,show,status,maxPoses=Infinity){
+ let presented=0,active=-1,previous='',pending=null,waiting=false,closed=false
  function prepare(){
    const slot=active===0?1:0
    const controller=new AbortController()
@@ -257,11 +286,12 @@ export function poseQueue(videos:HTMLVideoElement[],sources,show,status){
    }
    active=task.slot
    previous=task.result.id
+   presented++
    show(active,task.result)
-   if(!closed)prepare()
+   if(!closed&&presented<maxPoses)prepare()
  }
  function next(){
-   if(closed)return
+   if(closed||presented>=maxPoses)return
    if(waiting){
      pending.controller.abort()
      pending=null
@@ -283,4 +313,30 @@ export function poseQueue(videos:HTMLVideoElement[],sources,show,status){
    }
  }
  return {next,close}
+}
+
+// Keep the video on the selected frame until the caller finishes capturing it.
+export async function* exploreFrames(video:HTMLVideoElement,sources,signal:AbortSignal){
+ const queue=[...sources]
+ for(let i=0;i<8;i++){
+   const source=await loadPose(video,queue,signal)
+   signal.throwIfAborted()
+   yield {source,time:video.currentTime}
+   // Drop failed candidates and reuse playable clips in small libraries.
+   queue.splice(0,queue.indexOf(source)+1)
+   queue.push(source)
+ }
+}
+
+// History uses a separate video so browsing never consumes the queued pose.
+export function reviewPose(video:HTMLVideoElement,pose,status){
+ const controller=new AbortController()
+ const report=state=>{if(!controller.signal.aborted)status(state)}
+ loadPose(video,[pose],controller.signal,pose.time).then(
+   ()=>report('ready'),()=>report('error'))
+ return ()=>{
+   controller.abort()
+   video.removeAttribute('src')
+   video.load()
+ }
 }

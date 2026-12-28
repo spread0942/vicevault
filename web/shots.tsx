@@ -1,4 +1,4 @@
-import {candidates,seconds,seekShot,archive,checkExport,limit,plan,snapshot,waitVideo} from './frames'
+import {burstTimes,rankBurst,measureDetail,candidates,seconds,seekShot,archive,checkExport,limit,plan,snapshot,waitVideo} from './frames'
 const {useState:S,useEffect:E,useRef:R}=React
 
 function stamp(time:number){
@@ -16,7 +16,13 @@ export function Modal({children,close,label,keys=undefined}){
    onCancel={e=>{e.preventDefault();e.stopPropagation();close()}}>{children}</dialog>
 }
 
-export function Shots({player,src,duration,t,close}){
+function shotTime(frame){
+ if(!frame.burst)return stamp(frame.time)
+ const ms=Math.round(frame.time*1000)
+ return stamp(ms/1000)+'.'+String(ms%1000).padStart(3,'0')
+}
+
+export function Shots({player,src,duration,t,close,initialBurst,burstButton}){
  const [sharp,preferSharp]=S(true)
  const [mode,choose]=S('random'),[count,quantity]=S('12'),[step,interval]=S('30')
  const [from,start]=S('00:00:00'),[to,end]=S(''),[manual,times]=S('')
@@ -47,10 +53,23 @@ export function Shots({player,src,duration,t,close}){
    player.current.currentTime=frame.time
    player.current.scrollIntoView({block:'center'})
  }
- async function generate(now=false){
+ E(()=>{
+   if(initialBurst!==undefined)generate(false,initialBurst)
+ },[])
+ function photograph(){
+   player.current.pause()
+   generate(false,player.current.currentTime)
+ }
+ async function generate(now=false,center?:number){
    if(job.current||saving)return
-   const schedule=now?[player.current.currentTime]:plan(mode,duration,from,to,+count,+step,manual)
+   const burst=center!==undefined
+   const batch=[]
+   const schedule=burst?burstTimes(center,duration):now?[player.current.currentTime]:plan(mode,duration,from,to,+count,+step,manual)
    warn('')
+   if(burst&&frames.length+schedule.length>limit){
+     warn(t('Spazio insufficiente per la raffica. Elimina qualche scatto prima di riprovare.','Not enough room for a burst. Remove some shots and try again.'))
+     return
+   }
    if(!schedule.length||now&&frames.length>=limit){
      warn(t('Controlla i tempi e la quantità. Massimo 120 scatti.','Check times and count. Maximum 120 shots.'))
      return
@@ -59,7 +78,7 @@ export function Shots({player,src,duration,t,close}){
    job.current=controller
    const signal=controller.signal
    const video=now?player.current:document.createElement('video')
-   report({done:0,total:schedule.length})
+   report({done:0,total:schedule.length,burst})
    try{
      const first=now?await snapshot(video):null
      signal.throwIfAborted()
@@ -76,23 +95,26 @@ export function Shots({player,src,duration,t,close}){
        video.src=src
        await ready
      }
+     const measure=burst?measureDetail(video):null
      const a=seconds(from),b=to.trim()?seconds(to):duration
      for(const [i,requested] of schedule.entries()){
        signal.throwIfAborted()
        const low=a+i*(b-a)/schedule.length
        const high=a+(i+1)*(b-a)/schedule.length
-       const options=mode==='random'&&sharp&&!now?candidates(requested,low,high):[requested]
+       const options=!burst&&mode==='random'&&sharp&&!now?candidates(requested,low,high):[requested]
        const time=now?requested:await seekShot(video,options,signal)
+       const score=measure?.()
        const blob=first||await snapshot(video)
        signal.throwIfAborted()
-       if(!now&&i===0){
+       if(!burst&&!now&&i===0){
          open(-1)
          frames.forEach(f=>release(f.url))
          set([])
        }
        const frame={url:keep(blob),blob,time,selected:false}
-       set(list=>[...list,frame])
-       report({done:i+1,total:schedule.length})
+       if(burst)batch.push({...frame,score,burst:true})
+       else set(list=>[...list,frame])
+       report({done:i+1,total:schedule.length,burst})
      }
    }catch(err){
      if(!signal.aborted&&err.message==='stripes'){
@@ -101,7 +123,13 @@ export function Shots({player,src,duration,t,close}){
    }finally{
      if(!now){video.removeAttribute('src');video.load()}
      job.current=null
-     if(!life.current.signal.aborted)report(null)
+     if(!life.current.signal.aborted){
+       if(batch.length){
+         const ranked=rankBurst(batch,center)
+         set(list=>[...ranked,...list])
+       }
+       report(null)
+     }
    }
  }
  const selected=frames.filter(f=>f.selected)
@@ -109,7 +137,7 @@ export function Shots({player,src,duration,t,close}){
    save(true)
    warn('')
    try{
-     const files=selected.map((f,i)=>({blob:f.blob,name:'ViceVault-'+(i+1)+'-'+stamp(f.time).replaceAll(':','-')+'.jpg'}))
+     const files=selected.map((f,i)=>({blob:f.blob,name:'ViceVault-'+(i+1)+'-'+shotTime(f).replaceAll(':','-')+'.jpg'}))
      const one=files.length===1
      const blob=one?files[0].blob:await archive(files,life.current.signal)
      if(life.current.signal.aborted)return
@@ -131,6 +159,10 @@ export function Shots({player,src,duration,t,close}){
    <div className="shot-row"><h3>{t('Modalità Scatti','Frame capture')}</h3>
    <button onClick={close}>× {t('Chiudi','Close')}</button></div>
    <p>{t('Galleria temporanea. Chiudendo la modalità o cambiando video perderai gli scatti non scaricati.','Temporary gallery. Closing this mode or changing video clears unsaved shots.')}</p>
+   <div className="shot-row burst-tools">
+     <button ref={burstButton} aria-keyshortcuts="F" className="capture" disabled={busy||!duration} onClick={photograph}>▣ {t('Fotografo','Photographer')} <kbd>F</kbd></button>
+     <span>{t('Raffica di 1 secondo. I 3 scatti più nitidi sono preselezionati.','One-second burst. The 3 sharpest shots are preselected.')}</span>
+   </div>
    <fieldset disabled={busy}>
      <label>{t('Modalità','Mode')}<select value={mode} onChange={e=>choose(e.target.value)}>
        <option value="random">{t('Casuale','Random')}</option><option value="interval">{t('Intervallo','Interval')}</option><option value="manual">{t('Manuale','Manual')}</option>
@@ -163,18 +195,19 @@ export function Shots({player,src,duration,t,close}){
        <button disabled={busy||!selected.length} onClick={download}>↓ {t('Scarica','Download')} ({selected.length})</button>
      </div>
      <div className="shot-grid">{frames.map((f,i)=><div key={f.url}>
-       <button className="shot-image" disabled={!!progress&&progress.done===0} onClick={()=>open(i)}><img loading="lazy" src={f.url} alt={stamp(f.time)}/></button>
-       <div className="shot-row"><button onClick={()=>jump(f)}>▶ {stamp(f.time)}</button>{select(f)}
+       <button className="shot-image" disabled={!!progress&&(progress.done===0||progress.burst)} onClick={()=>open(i)}><img loading="lazy" src={f.url} alt={shotTime(f)}/>
+         {f.rank>0&&<span className="burst-pick">★ {t('Nitidezza','Sharpness')} #{f.rank}</span>}</button>
+       <div className="shot-row"><button onClick={()=>jump(f)}>▶ {shotTime(f)}</button>{select(f)}
        <button aria-label={t('Elimina','Delete')} onClick={()=>remove(f)}>×</button></div>
      </div>)}</div>
    </>}
-   {current&&<Modal label={stamp(current.time)} close={()=>open(-1)} keys={e=>{
+   {current&&<Modal label={shotTime(current)} close={()=>open(-1)} keys={e=>{
      if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}
    }}>
-     <img className="shot-large" src={current.url} alt={stamp(current.time)}/>
+     <img className="shot-large" src={current.url} alt={shotTime(current)}/>
      <div className="shot-row">
        <button onClick={()=>move(-1)} aria-label={t('Precedente','Previous')}>←</button>
-       <button onClick={()=>jump(current)}>▶ {stamp(current.time)}</button>
+       <button onClick={()=>jump(current)}>▶ {shotTime(current)}</button>
        {select(current)}
        <button onClick={()=>move(1)} aria-label={t('Successivo','Next')}>→</button>
        <button onClick={()=>open(-1)}>× {t('Chiudi','Close')}</button>

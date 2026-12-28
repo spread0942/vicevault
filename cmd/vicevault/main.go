@@ -59,7 +59,12 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var p struct {
 		Path, ID, Tag, Search, View, Library, Subject, Sort string
+		Revision                                            string
+		Enabled                                             *bool
+		Duration                                            *int64
+		MS                                                  *int64
 		Page, Rating                                        int
+		Subjects                                            []string
 		Tags                                                []string
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&p) != nil {
@@ -69,9 +74,53 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	action := strings.TrimPrefix(r.URL.Path, "/api/")
 	q := a.db.q
 	switch action {
+	case "discover":
+		send(a.db.discovery(time.Now()))
+	case "history":
+		if p.Enabled == nil {
+			w.WriteHeader(400)
+			return
+		}
+		value := 0
+		if *p.Enabled {
+			value = 1
+		}
+		q("UPDATE history_settings SET enabled=?,revision=revision+1", value)
+		send(a.db.historySettings())
+	case "clearHistory":
+		a.db.tx(func(q query) {
+			q("UPDATE history_settings SET revision=revision+1")
+			q("DELETE FROM playback")
+		})
+		send(a.db.historySettings())
+	case "progress":
+		if p.MS == nil || p.Duration == nil || *p.MS < 0 || *p.Duration <= 0 || *p.Duration > 9007199254740991 || *p.MS > *p.Duration || p.Revision == "" {
+			w.WriteHeader(400)
+			return
+		}
+		send(a.db.progress(p.ID, p.Revision, *p.MS, *p.Duration))
+	case "wall":
+		send(q("SELECT v.id,v.name" + eligible + " ORDER BY random() LIMIT 24"))
+	case "poseSubjects":
+		send(q(`SELECT min(v.id) id,v.library,v.subject name,l.path,count(*) total` + eligible +
+			` AND v.subject<>'' GROUP BY v.library,v.subject ORDER BY v.subject COLLATE NOCASE,l.path`))
 	case "poses":
+		filter := ""
+		args := []any{}
+		if len(p.Subjects) > 0 {
+			for _, id := range p.Subjects {
+				n, err := strconv.ParseInt(id, 10, 64)
+				if err != nil || n <= 0 {
+					w.WriteHeader(400)
+					return
+				}
+				args = append(args, n)
+			}
+			// A representative video identifies the subject within its own library.
+			filter = " AND (v.library,v.subject) IN (SELECT library,subject FROM videos WHERE subject<>'' AND id IN (?" + strings.Repeat(",?", len(args)-1) + "))"
+		}
 		// Prefer a different source. Keep a few alternatives for unsupported codecs.
-		send(q("SELECT v.id,v.name"+eligible+" ORDER BY (v.id=?),random() LIMIT 8", p.ID))
+		send(q("SELECT v.id,v.name"+eligible+filter+" ORDER BY (v.id=?),random() LIMIT 8", append(args, p.ID)...))
 	case "daily", "shuffle":
 		send(a.db.daily(time.Now().Format(time.DateOnly), action == "shuffle"))
 	case "state":
@@ -80,7 +129,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for path := range a.allowed {
 			allowed = append(allowed, path)
 		}
-		send(map[string]any{"libraries": libs, "allowed": allowed, "busy": a.busy.Load(), "stats": q("SELECT count(*) total,count(*) FILTER(WHERE rating=1) likes,coalesce(sum(bytes),0) bytes FROM videos")[0]})
+		send(map[string]any{"history": a.db.historySettings(), "libraries": libs, "allowed": allowed, "busy": a.busy.Load(), "stats": q("SELECT count(*) total,count(*) FILTER(WHERE rating=1) likes,coalesce(sum(bytes),0) bytes FROM videos")[0]})
 	case "add", "scan", "remove", "reconnect":
 		if !a.busy.CompareAndSwap(false, true) {
 			w.WriteHeader(409)
@@ -137,6 +186,23 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		launched = true
 		go a.scan(libs[0])
+		send(true)
+	case "saveMoment":
+		if p.MS == nil || *p.MS < 0 || *p.MS > 9007199254740991 {
+			w.WriteHeader(400)
+			return
+		}
+		rows := q(`INSERT INTO moments(video,ms)
+			SELECT v.id,? FROM videos v JOIN libraries l ON l.id=v.library
+			WHERE v.id=? AND v.available=1 AND l.status IN ('online','scanning')
+			ON CONFLICT(video,ms) DO UPDATE SET ms=excluded.ms RETURNING id`, *p.MS, p.ID)
+		if len(rows) == 0 {
+			w.WriteHeader(404)
+			return
+		}
+		send(rows[0])
+	case "removeMoment":
+		q("DELETE FROM moments WHERE id=?", p.ID)
 		send(true)
 	case "rate":
 		if p.Rating < -1 || p.Rating > 1 {
@@ -195,6 +261,10 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sql := `SELECT v.id,v.name,v.subject,v.bytes,v.rating,v.library,v.available,l.status,
  (SELECT group_concat(tag) FROM tags WHERE video=v.id AND manual=1) manual,
  (SELECT group_concat(tag) FROM visible_tags WHERE video=v.id AND manual=0) auto FROM videos v JOIN libraries l ON l.id=v.library` + where + " ORDER BY " + order + ",v.id DESC"
+		if p.View == "moments" {
+			sql = `SELECT m.id moment,m.ms,v.id,v.name,v.subject,v.available,l.status
+				FROM moments m JOIN videos v ON v.id=m.video JOIN libraries l ON l.id=v.library` + where + " ORDER BY m.id DESC"
+		}
 		if p.View == "subjects" {
 			sql = "SELECT min(v.id) cover,v.subject name,v.library,l.path,count(*) total FROM videos v JOIN libraries l ON l.id=v.library" + where + " AND v.subject<>'' GROUP BY v.library,v.subject ORDER BY v.subject COLLATE NOCASE,v.library"
 		}
