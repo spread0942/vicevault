@@ -16,7 +16,15 @@ Per il catalogo normale avviare con `./start.sh`. Le nuove radici vanno autorizz
 ./start.sh "/mnt/disco1/video" "/mnt/disco2/video"
 ```
 
-Le librerie già aggiunte restano registrate in data/library.sqlite e possono essere riscansionate anche dopo il riavvio senza argomenti. La rimozione dal catalogo cancella i metadati associati dopo conferma. I file restano sul disco. Con la pagina attiva, ViceVault controlla ogni 10 secondi se le librerie sono raggiungibili. I video e i soggetti dei dischi scollegati spariscono dal catalogo e tornano quando viene riconosciuta la stessa cartella. In **Librerie** restano visibili i percorsi offline. I cambi di dispositivo/inode possono richiedere una futura procedura di riassociazione. Non usare il prototipo come unica copia di metadati importanti.
+Le librerie già aggiunte restano registrate in data/library.sqlite e possono essere riscansionate anche dopo il riavvio senza argomenti. La rimozione dal catalogo cancella i metadati associati dopo conferma. I file restano sul disco. Con la pagina attiva, ViceVault controlla ogni 10 secondi se le librerie sono raggiungibili. I video e i soggetti dei dischi scollegati spariscono dal catalogo e tornano quando viene riconosciuta la stessa cartella. In **Librerie** restano visibili i percorsi offline. Se il nuovo disco usa lo stesso percorso, verifica che sia la stessa libreria prima di usare **Ricollega**. Non usare il prototipo come unica copia di metadati importanti.
+
+**Migrare una libreria a un percorso diverso**
+
+1. A ViceVault spento, salva una copia di `data/library.sqlite`. Copia tutta la cartella sul nuovo disco, comprese le immagini dei soggetti, mantenendo nomi e sottocartelle. Verifica la copia prima di eliminare gli originali.
+2. Avvia con `./start.sh "/mnt/disco2/video"` indicando la nuova radice. Lascia la vecchia libreria nel catalogo anche se offline. Evita di premere **Aggiungi** per la destinazione.
+3. In **Librerie**, apri **Migra libreria** sulla vecchia voce e premi **Confronta** accanto alla nuova cartella. Il confronto usa percorso relativo e dimensione in byte. Due file diversi della stessa dimensione allo stesso percorso risultano identici. Le date possono cambiare.
+4. Controlla il riepilogo. Un file rinominato risulta mancante al vecchio percorso e nuovo al nuovo percorso. I file mancanti conservano i metadati e diventano indisponibili. I nuovi ricevono nuovi ID. Un file allo stesso percorso con dimensione diversa o l’assenza di corrispondenze impedisce la conferma.
+5. Con **Conferma migrazione** ViceVault ripete il confronto e aggiorna solo il catalogo. I video riconosciuti conservano ID, voti, tag, momenti e cronologia. Se la copia cambia, ripeti il confronto.
 
 In **Soggetti**, apri un profilo e usa **Carica foto** o **Carica banner**. ViceVault salva le immagini come `cover.jpg` e `banner.jpg` direttamente nella cartella del soggetto sul disco della libreria. Un nuovo caricamento sostituisce il JPEG omonimo. Il disco deve essere collegato e la cartella scrivibile. Senza personalizzazioni, ViceVault cerca `cover` e `banner` nella cartella originale del soggetto con estensione .jpg, .jpeg, .png o .webp. Se il disco rimontato risulta offline, verifica il percorso e usa Ricollega in Librerie solo se il contenuto è quello originale.
 

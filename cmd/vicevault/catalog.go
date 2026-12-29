@@ -118,35 +118,17 @@ func (c *catalog) scan(lib row) {
 		return
 	}
 	gen := c.db.q("UPDATE libraries SET generation=generation+1,status='scanning' WHERE id=? RETURNING generation", id)[0]["generation"]
-	type file struct {
-		path        string
-		size, mtime int64
-	}
-	batch := []file{}
+	batch := []catalogFile{}
 	flush := func() {
 		c.db.tx(func(q query) {
 			for _, v := range batch {
-				old := q("SELECT id,bytes,mtime FROM videos WHERE library=? AND path=?", id, v.path)
-				if len(old) > 0 && old[0]["bytes"] == strconv.FormatInt(v.size, 10) && old[0]["mtime"] == strconv.FormatInt(v.mtime, 10) {
-					q("UPDATE videos SET seen=?,available=1 WHERE id=?", gen, old[0]["id"])
-					continue
-				}
-				subject, _, ok := strings.Cut(v.path, "/")
-				if !ok {
-					subject = ""
-				}
-				vid := q(`INSERT INTO videos(library,path,name,subject,bytes,mtime,seen) VALUES(?,?,?,?,?,?,?) ON CONFLICT(library,path) DO UPDATE SET bytes=excluded.bytes,mtime=excluded.mtime,seen=excluded.seen,available=1 RETURNING id`, id, v.path, filepath.Base(v.path), subject, v.size, v.mtime, gen)[0]["id"]
-				if len(old) == 0 {
-					for _, t := range tokens(v.path) {
-						q("INSERT OR IGNORE INTO tags VALUES(?,?,0)", vid, t)
-					}
-				}
+				indexVideo(q, id, gen, v)
 			}
 		})
 		batch = batch[:0]
 	}
 	e = walk(f, "", func(p string, b, m int64) {
-		batch = append(batch, file{p, b, m})
+		batch = append(batch, catalogFile{p, b, m})
 		if len(batch) == 128 {
 			flush()
 		}
@@ -189,6 +171,29 @@ func (c *catalog) checkDrives() {
 		}
 		if status != lib["status"] {
 			c.db.q("UPDATE libraries SET status=? WHERE id=? AND identity=? AND status=?", status, lib["id"], lib["identity"], lib["status"])
+		}
+	}
+}
+
+type catalogFile struct {
+	path        string
+	size, mtime int64
+}
+
+func indexVideo(q query, id, gen string, v catalogFile) {
+	old := q("SELECT id,bytes,mtime FROM videos WHERE library=? AND path=?", id, v.path)
+	if len(old) > 0 && old[0]["bytes"] == strconv.FormatInt(v.size, 10) && old[0]["mtime"] == strconv.FormatInt(v.mtime, 10) {
+		q("UPDATE videos SET seen=?,available=1 WHERE id=?", gen, old[0]["id"])
+		return
+	}
+	subject, _, ok := strings.Cut(v.path, "/")
+	if !ok {
+		subject = ""
+	}
+	vid := q(`INSERT INTO videos(library,path,name,subject,bytes,mtime,seen) VALUES(?,?,?,?,?,?,?) ON CONFLICT(library,path) DO UPDATE SET bytes=excluded.bytes,mtime=excluded.mtime,seen=excluded.seen,available=1 RETURNING id`, id, v.path, filepath.Base(v.path), subject, v.size, v.mtime, gen)[0]["id"]
+	if len(old) == 0 {
+		for _, t := range tokens(v.path) {
+			q("INSERT OR IGNORE INTO tags VALUES(?,?,0)", vid, t)
 		}
 	}
 }

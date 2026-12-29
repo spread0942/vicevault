@@ -216,3 +216,8 @@ body:has(dialog[open]){overflow:hidden}
 .drive-notice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:14px 18px;margin:12px 0 20px;border:1px solid #75542e;border-radius:14px;background:#281e16;color:#ffce8b}
 .drive-notice div{min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
 .drive-notice span,.drive-notice small{color:#ebdac4}
+
+.migration summary{cursor:pointer;padding:9px 0;font-weight:600}
+.migration ul{max-height:14rem;overflow:auto;padding-left:1.5rem}
+.migration>button{margin:12px 8px 0 0}
+.migration .line{flex-wrap:wrap}

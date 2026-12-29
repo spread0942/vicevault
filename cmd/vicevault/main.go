@@ -134,7 +134,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			allowed = append(allowed, path)
 		}
 		send(map[string]any{"history": a.db.historySettings(), "libraries": libs, "allowed": allowed, "busy": a.busy.Load(), "stats": q("SELECT count(*) total,count(*) FILTER(WHERE rating=1) likes,coalesce(sum(bytes),0) bytes FROM videos v JOIN libraries l ON l.id=v.library" + available)[0]})
-	case "add", "scan", "remove", "reconnect":
+	case "add", "scan", "remove", "reconnect", "migrationPreview", "migrate":
 		if !a.busy.CompareAndSwap(false, true) {
 			w.WriteHeader(409)
 			return
@@ -145,6 +145,20 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				a.busy.Store(false)
 			}
 		}()
+		if action == "migrationPreview" || action == "migrate" {
+			if !a.allowed[p.Path] {
+				w.WriteHeader(403)
+				return
+			}
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
+			plan, code := a.migration(p.ID, p.Path, p.Revision, action == "migrate")
+			if code != 200 {
+				w.WriteHeader(code)
+				return
+			}
+			send(plan)
+			return
+		}
 		if action == "remove" {
 			q("DELETE FROM libraries WHERE id=?", p.ID)
 			send(true)
