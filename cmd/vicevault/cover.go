@@ -2,15 +2,14 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"fmt"
+	"crypto/rand"
 	"image/jpeg"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"vicevault/internal/mediafs"
 )
 
@@ -38,7 +37,7 @@ func (a *app) subjectCover(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	rows := a.db.q(`SELECT v.subject,v.library,l.path,l.identity,l.status FROM videos v JOIN libraries l ON l.id=v.library
+	rows := a.db.q(`SELECT v.subject,l.path,l.identity,l.status FROM videos v JOIN libraries l ON l.id=v.library
  WHERE v.id=?`, id)
 	if len(rows) != 1 {
 		w.WriteHeader(404)
@@ -48,25 +47,6 @@ func (a *app) subjectCover(w http.ResponseWriter, r *http.Request) {
 	subject := v["subject"]
 	if subject == "" || strings.HasPrefix(subject, ".") || strings.Contains(subject, "/") {
 		w.WriteHeader(404)
-		return
-	}
-	// Only server-generated components enter the writable data directory.
-	folder := filepath.Join("data", "subjects", v["library"], fmt.Sprintf("%x", sha256.Sum256([]byte(subject))))
-	target := filepath.Join(folder, kind+".jpg")
-	if upload {
-		saveSubjectImage(w, r, target)
-		return
-	}
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	if f, err := os.Open(target); err == nil {
-		defer f.Close()
-		st, err := f.Stat()
-		if err != nil || !st.Mode().IsRegular() {
-			w.WriteHeader(404)
-			return
-		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		http.ServeContent(w, r, "", st.ModTime(), f)
 		return
 	}
 	if v["status"] != "online" && v["status"] != "scanning" {
@@ -83,6 +63,17 @@ func (a *app) subjectCover(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
 		return
 	}
+	if upload {
+		folder, err := mediafs.OpenDir(dir, subject)
+		if err != nil {
+			w.WriteHeader(404)
+			return
+		}
+		defer folder.Close()
+		saveSubjectImage(w, r, folder, kind+".jpg")
+		return
+	}
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp"} {
 		f, err := mediafs.Open(dir, subject+"/"+kind+ext)
 		if err != nil {
@@ -112,7 +103,7 @@ func (a *app) subjectCover(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(404)
 }
 
-func saveSubjectImage(w http.ResponseWriter, r *http.Request, target string) {
+func saveSubjectImage(w http.ResponseWriter, r *http.Request, folder *os.File, target string) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 	if err != nil {
 		w.WriteHeader(413)
@@ -127,19 +118,27 @@ func saveSubjectImage(w http.ResponseWriter, r *http.Request, target string) {
 		w.WriteHeader(400)
 		return
 	}
-	folder := filepath.Dir(target)
-	if os.MkdirAll(folder, 0700) != nil {
-		w.WriteHeader(500)
+	// Only replace regular single-link images. Never write through an existing link.
+	if existing, err := mediafs.Open(folder, target); err == nil {
+		existing.Close()
+	} else if !os.IsNotExist(err) {
+		w.WriteHeader(http.StatusConflict)
 		return
 	}
-	f, err := os.CreateTemp(folder, ".upload-*")
+	// Keep both names relative to the verified directory even if the mount changes.
+	dirfd := int(folder.Fd())
+	tmp := ".vicevault-" + rand.Text()
+	fd, err := syscall.Openat(dirfd, tmp, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
 	if err != nil {
 		w.WriteHeader(500)
 		return
 	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if closeErr := f.Close(); err != nil || closeErr != nil || os.Rename(f.Name(), target) != nil {
+	defer syscall.Unlinkat(dirfd, tmp)
+	f := os.NewFile(uintptr(fd), tmp)
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err != nil || closeErr != nil || syscall.Renameat(dirfd, tmp, dirfd, target) != nil {
 		w.WriteHeader(500)
 		return
 	}

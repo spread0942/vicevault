@@ -22,10 +22,7 @@ const (
 
 type openHow struct{ flags, mode, resolve uint64 }
 
-// Open takes an already trusted, open library directory. The caller must
-// keep root open for this call and use the returned descriptor, never reopen
-// the original relative path. Crossing mounts and hard links are excluded.
-func Open(root *os.File, relative string) (*os.File, error) {
+func resolve(root *os.File, relative string, flags uint64) (*os.File, error) {
 	if !fs.ValidPath(relative) || relative == "." {
 		return nil, fs.ErrInvalid
 	}
@@ -33,7 +30,7 @@ func Open(root *os.File, relative string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	how := openHow{flags: oPath | syscall.O_CLOEXEC, resolve: beneath | noMagicLinks | noSymlinks | noXdev}
+	how := openHow{flags: flags | syscall.O_CLOEXEC, resolve: beneath | noMagicLinks | noSymlinks | noXdev}
 	raw, err := root.SyscallConn()
 	if err != nil {
 		return nil, err
@@ -49,7 +46,24 @@ func Open(root *os.File, relative string) (*os.File, error) {
 	if errno != 0 {
 		return nil, errno
 	}
-	defer syscall.Close(int(fd))
+	return os.NewFile(fd, relative), nil
+}
+
+// OpenDir pins a directory under the same mount without following symlinks.
+func OpenDir(root *os.File, relative string) (*os.File, error) {
+	return resolve(root, relative, oPath|syscall.O_DIRECTORY)
+}
+
+// Open takes an already trusted, open library directory. The caller must
+// keep root open for this call and use the returned descriptor, never reopen
+// the original relative path. Crossing mounts and hard links are excluded.
+func Open(root *os.File, relative string) (*os.File, error) {
+	pinned, err := resolve(root, relative, oPath)
+	if err != nil {
+		return nil, err
+	}
+	defer pinned.Close()
+	fd := pinned.Fd()
 	var s syscall.Stat_t
 	if err := syscall.Fstat(int(fd), &s); err != nil {
 		return nil, err

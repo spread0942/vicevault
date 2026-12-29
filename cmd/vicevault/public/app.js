@@ -427,11 +427,12 @@
       try {
         const body = await jpeg2(file, kind === "cover" ? 1200 : 2560);
         const result = await fetch(url(kind), { method: "POST", headers: { "X-Vault": "1", "Content-Type": "image/jpeg" }, body });
+        if (result.status === 404) return report(t("Verifica che il disco e la cartella del soggetto siano disponibili.", "Check that the drive and subject folder are available."));
         if (!result.ok) throw Error();
         update((prev) => ({ ...prev, [kind]: prev[kind] + 1 }));
-        report(kind + ".jpg " + t("salvato", "saved"));
+        report(kind + ".jpg " + t("salvato nella cartella del soggetto", "saved in the subject folder"));
       } catch (e) {
-        report(e.message === "canvas" ? t("Consenti l\u2019estrazione canvas nel browser oppure scegli un JPEG pi\xF9 piccolo.", "Allow canvas extraction or choose a smaller JPEG.") : t("Salvataggio non riuscito. Verifica il formato e lo spazio su disco.", "Could not save. Check the image format and disk space."));
+        report(e.message === "canvas" ? t("Consenti l\u2019estrazione canvas nel browser oppure scegli un JPEG pi\xF9 piccolo.", "Allow canvas extraction or choose a smaller JPEG.") : t("Salvataggio non riuscito. Verifica il formato, i permessi e lo spazio su disco.", "Could not save. Check the image format, permissions and disk space."));
       } finally {
         saving(false);
       }

@@ -7,7 +7,7 @@ import (
 	"image/png"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
+
 	"testing"
 )
 
@@ -63,8 +63,18 @@ func TestSubjectPictures(t *testing.T) {
 	d := openDB(":memory:")
 	defer d.close()
 	a := app{catalog: catalog{db: d}}
+	base := t.TempDir()
 	for _, lib := range []string{"1", "2"} {
-		d.q("INSERT INTO libraries(path,identity) VALUES(?, 'offline')", "/mnt/"+lib)
+		path := base + "/" + lib
+		if err := os.MkdirAll(path+"/A", 0700); err != nil {
+			t.Fatal(err)
+		}
+		dir, key, err := root(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir.Close()
+		d.q("INSERT INTO libraries(path,identity,status) VALUES(?,?, 'online')", path, key)
 		d.q("INSERT INTO videos(library,path,name,subject) VALUES(?,'A/v.mp4','v.mp4','A')", lib)
 	}
 	d.q("INSERT INTO videos(library,path,name,subject) VALUES(1,'A/other.mp4','other.mp4','A')")
@@ -99,12 +109,32 @@ func TestSubjectPictures(t *testing.T) {
 		if !bytes.Equal(request("GET", "3", kind, nil, origin, 200), buf.Bytes()) {
 			t.Fatal("picture changed")
 		}
-		files, _ := filepath.Glob("data/subjects/1/*/" + kind + ".jpg")
-		if len(files) != 1 {
-			t.Fatal(files)
+		data, err := os.ReadFile(base + "/1/A/" + kind + ".jpg")
+		if err != nil || !bytes.Equal(data, buf.Bytes()) {
+			t.Fatal("missing image", err)
 		}
+		request("POST", "1", kind, buf.Bytes(), origin, 204)
 	}
+	if _, err := os.Stat("data/subjects"); !os.IsNotExist(err) {
+		t.Fatal("unexpected local storage")
+	}
+	if err := os.Symlink(base+"/1/A/cover.jpg", base+"/2/A/cover.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "2", "cover", buf.Bytes(), origin, 409)
+	if err := os.Rename(base+"/2/A", base+"/2/B"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(base+"/1/A", base+"/2/A"); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "2", "banner", buf.Bytes(), origin, 404)
+	d.q("UPDATE libraries SET status='offline' WHERE id=1")
+	request("POST", "1", "banner", buf.Bytes(), origin, 404)
+	d.q("UPDATE libraries SET status='online' WHERE id=1")
 	if !bytes.Equal(request("GET", "1", "", nil, origin, 200), buf.Bytes()) {
 		t.Fatal("missing grid cover")
 	}
+	d.q("UPDATE libraries SET identity='different' WHERE id=1")
+	request("POST", "1", "cover", buf.Bytes(), origin, 404)
 }
