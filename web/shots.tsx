@@ -1,3 +1,4 @@
+import {sequenceTimes} from './sequence'
 import {burstTimes,rankBurst,measureDetail,candidates,seconds,seekShot,archive,checkExport,limit,plan,snapshot,waitVideo} from './frames'
 const {useState:S,useEffect:E,useRef:R}=React
 
@@ -17,14 +18,14 @@ export function Modal({children,close,label,keys=undefined}){
 }
 
 function shotTime(frame){
- if(!frame.burst)return stamp(frame.time)
+ if(!frame.burst&&!frame.sequence)return stamp(frame.time)
  const ms=Math.round(frame.time*1000)
  return stamp(ms/1000)+'.'+String(ms%1000).padStart(3,'0')
 }
 
-export function Shots({player,src,duration,t,close,initialBurst,burstButton}){
+export function Shots({player,src,duration,t,close,initialBurst,burstButton,sequence=false}){
  const [sharp,preferSharp]=S(true)
- const [mode,choose]=S('random'),[count,quantity]=S('12'),[step,interval]=S('30')
+ const [mode,choose]=S(sequence?'sequence':'random'),[count,quantity]=S('12'),[step,interval]=S(sequence?'10':'30')
  const [from,start]=S('00:00:00'),[to,end]=S(''),[manual,times]=S('')
  const [frames,set]=S([]),[index,open]=S(-1),[error,warn]=S('')
  const [progress,report]=S(null),[saving,save]=S(false)
@@ -64,7 +65,10 @@ export function Shots({player,src,duration,t,close,initialBurst,burstButton}){
    if(job.current||saving)return
    const burst=center!==undefined
    const batch=[]
-   const schedule=burst?burstTimes(center,duration):now?[player.current.currentTime]:plan(mode,duration,from,to,+count,+step,manual)
+   const sequential=!burst&&!now&&mode==='sequence'
+   if(sequential)player.current.pause()
+   const schedule=sequential?sequenceTimes(player.current.currentTime,duration,+step,+count):
+     burst?burstTimes(center,duration):now?[player.current.currentTime]:plan(mode,duration,from,to,+count,+step,manual)
    warn('')
    if(burst&&frames.length+schedule.length>limit){
      warn(t('Spazio insufficiente per la raffica. Elimina qualche scatto prima di riprovare.','Not enough room for a burst. Remove some shots and try again.'))
@@ -111,7 +115,7 @@ export function Shots({player,src,duration,t,close,initialBurst,burstButton}){
          frames.forEach(f=>release(f.url))
          set([])
        }
-       const frame={url:keep(blob),blob,time,selected:false}
+       const frame={url:keep(blob),blob,time,sequence:sequential,selected:false}
        if(burst)batch.push({...frame,score,burst:true})
        else set(list=>[...list,frame])
        report({done:i+1,total:schedule.length,burst})
@@ -163,14 +167,20 @@ export function Shots({player,src,duration,t,close,initialBurst,burstButton}){
      <button ref={burstButton} aria-keyshortcuts="F" className="capture" disabled={busy||!duration} onClick={photograph}>▣ {t('Fotografo','Photographer')} <kbd>F</kbd></button>
      <span>{t('Raffica di 1 secondo. I 3 scatti più nitidi sono preselezionati.','One-second burst. The 3 sharpest shots are preselected.')}</span>
    </div>
+   {mode==='sequence'&&<>
+     <p>{t('Sposta il video sul primo fotogramma e premi Genera scatti. La sequenza si ferma alla fine del video.','Seek to the first frame and press Generate shots. The sequence stops at the end of the video.')}</p>
+     <div className="shot-row presets">{[.1,.25,.5,1,5,10].map(n=>
+       <button key={n} disabled={busy} aria-pressed={+step===n} onClick={()=>interval(String(n))}>{n} s</button>)}</div>
+   </>}
    <fieldset disabled={busy}>
      <label>{t('Modalità','Mode')}<select value={mode} onChange={e=>choose(e.target.value)}>
+       {sequence&&<option value="sequence">{t('Sequenza dal punto attuale','Sequence from playhead')}</option>}
        <option value="random">{t('Casuale','Random')}</option><option value="interval">{t('Intervallo','Interval')}</option><option value="manual">{t('Manuale','Manual')}</option>
      </select></label>
-     {mode==='random'&&<label>{t('Numero foto','Count')}<input type="number" min="1" max={limit} value={count} onChange={e=>quantity(e.target.value)}/>
+     {(mode==='random'||mode==='sequence')&&<label>{t('Numero foto','Count')}<input type="number" min="1" max={limit} value={count} onChange={e=>quantity(e.target.value)}/>
 </label>}
-     {mode==='interval'&&<label>{t('Ogni (secondi)','Every (seconds)')}<input type="number" min="1" value={step} onChange={e=>interval(e.target.value)}/></label>}
-     {mode==='manual'?<label className="shot-times">{t('Minutaggi separati da virgole','Comma-separated timestamps')}
+     {(mode==='interval'||mode==='sequence')&&<label>{t('Ogni (secondi)','Every (seconds)')}<input type="number" min={mode==='sequence'?.01:1} step={mode==='sequence'?'any':1} value={step} onChange={e=>interval(e.target.value)}/></label>}
+     {mode==='sequence'?null:mode==='manual'?<label className="shot-times">{t('Minutaggi separati da virgole','Comma-separated timestamps')}
        <input value={manual} placeholder="00:05, 01:25, 01:10:30" onChange={e=>times(e.target.value)}/></label>:<>
        <label>{t('Da','From')}<input value={from} placeholder="00:00:00" onChange={e=>start(e.target.value)}/></label>
        <label>{t('A','To')}<input value={to} placeholder={stamp(duration)} onChange={e=>end(e.target.value)}/></label>

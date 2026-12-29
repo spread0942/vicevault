@@ -355,7 +355,7 @@ export function Drawing({Player,initial,close,api,t}){
      <div className="shot-row sound-setting">{soundToggle}
        <span>{t('Un tono a 5 secondi dalla fine, due al cambio.','One tone with 5 seconds left, two at the change.')}</span>
      </div>
-     <LocalPicker {...{pick,t}}/>
+     <LocalPicker {...{pick,t,source}}/>
      {!source&&<PoseSubjects api={api} t={t} selected={subjects} change={filter}/>}
      <div className="shot-row"><b>{source?source.name:t('Video casuale a ogni posa','Random video for each pose')}</b>
        {source&&<button onClick={()=>pick(null)}>× {t('Usa video casuali','Use random videos')}</button>}</div>

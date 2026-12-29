@@ -28,7 +28,7 @@ export function localSelection(files:File[],images:boolean,name:string){
      yield candidate(file)
    }
  }
- return {name,choices,close(){
+ return {name,choices,video:images?null:()=>candidate(files[0]).id,close(){
    for(const url of urls.values())URL.revokeObjectURL(url.split('#')[0])
    urls.clear()
  }}

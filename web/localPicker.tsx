@@ -1,7 +1,8 @@
 import {Modal,Shots} from './shots'
 import {localSelection,photos} from './localMedia'
 
-export function LocalPicker({pick,t}){
+export function LocalPicker({pick,t,source}){
+ const [watch,view]=React.useState(null)
  const [pending,ask]=React.useState(null)
  const [error,fail]=React.useState('')
  const video=React.useRef(null),images=React.useRef(null),folder=React.useRef(null)
@@ -33,6 +34,15 @@ export function LocalPicker({pick,t}){
    <input hidden ref={images} type="file" accept="image/*" multiple onChange={e=>read(e.target,'images')}/>
    <input hidden ref={folder} type="file" webkitdirectory="" multiple onChange={e=>read(e.target,'folder')}/>
    <small>{t('I file restano sul dispositivo e non vengono aggiunti al catalogo.','Files stay on your device and are never added to the catalog.')}</small>
+   {source?.video&&<button className="hot" onClick={()=>view({id:source.video(),name:source.name,time:0})}>
+     ▣ {t('Scatti in sequenza','Sequence capture')}
+   </button>}
+   {watch&&<Modal label={watch.name} close={()=>view(null)}>
+     <div className="shot-row"><h3>{watch.name}</h3>
+       <button onClick={()=>view(null)}>← {t('Disegnatore','Drawing mode')}</button>
+     </div>
+     <LocalPlayer {...{watch,t}} direct/>
+   </Modal>}
    {pending&&<Modal label={pending.name} close={()=>ask(null)}>
      <h3>{pending.name}</h3>
      <p>{t('Includere anche le immagini nelle sottocartelle?','Include images in subfolders?')}</p>
@@ -46,16 +56,18 @@ export function LocalPicker({pick,t}){
  </fieldset>
 }
 
-export function LocalPlayer({watch,t}){
+export function LocalPlayer({watch,t,direct=false}){
  const player=React.useRef(null),burstButton=React.useRef(null)
- const [duration,setDuration]=React.useState(0),[shots,open]=React.useState(false)
+ const [duration,setDuration]=React.useState(0),[shots,open]=React.useState(direct)
+ const [failed,fail]=React.useState(false)
  return <>
-   <video ref={player} className="local-play" controls autoPlay playsInline src={watch.id}
+   <video ref={player} className="local-play" controls autoPlay={!direct} playsInline onError={()=>fail(true)} src={watch.id}
      onLoadedMetadata={e=>{
        e.currentTarget.currentTime=watch.time
        setDuration(e.currentTarget.duration)
      }}/>
-   {shots?<Shots {...{player,burstButton,duration,t}} src={watch.id} initialBurst={undefined} close={()=>open(false)}/>:
+   {failed?<p role="alert">{t('Video non riproducibile nel browser.','This browser cannot play the video.')}</p>:
+    shots?<Shots sequence {...{player,burstButton,duration,t}} src={watch.id} initialBurst={undefined} close={()=>open(false)}/>:
      <button disabled={!duration} onClick={()=>{player.current.pause();open(true)}}>▣ {t('Modalità Scatti','Frame capture')}</button>}
  </>
 }
