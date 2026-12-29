@@ -1,3 +1,4 @@
+import {SubjectProfile} from './subjectProfile'
 import {CardPreview} from './cardPreview'
 import {Discover,History,HistorySettings,usePlayback} from './discover'
 import {VideoWall} from './wall'
@@ -19,7 +20,7 @@ async function api(action:string,body:object={}){
  return r.json()
 }
 function size(n:string){let b=+n,i=0;while(b>=1024&&i<4){i++;b/=1024}return b.toFixed(i?1:0)+' '+['B','KiB','MiB','GiB','TiB'][i]}
-const initial={view:'home',page:0,search:'',tag:'',subject:'',library:'',sort:''}
+const initial={view:'home',page:0,search:'',tag:'',subject:'',cover:'',library:'',sort:''}
 function SubjectCover({id}){
  const [failed,setFailed]=S(false)
  return <span className="subject-cover">{failed?<I n="subjects"/>:
@@ -273,7 +274,8 @@ function App(){
    {!studio&&<VideoPlayer key={daily.id} id={daily.id} t={t}/>}
  </section>}
  {v==='home'&&<Discover api={api} t={t} open={openStudio} go={go} history={state?.history} rev={rev} busy={state?.busy} timestamp={timestamp} Cover={SubjectCover}/>}
- <div className="line"><h2>{v==='home'?t('Aggiunti di recente','Recently added'):q.tag||q.subject||names[v][lang]}</h2>
+ {q.subject&&q.cover&&<SubjectProfile key={q.cover} id={q.cover} name={q.subject} t={t}/>}
+ <div className="line"><h2>{v==='home'?t('Aggiunti di recente','Recently added'):q.tag||(q.subject&&q.cover?t('Video','Videos'):q.subject)||names[v][lang]}</h2>
  {v==='home'?<button onClick={()=>go('videos')}>{t('Vedi tutti','View all')} →</button>:['videos','likes','dislikes'].includes(v)&&<select aria-label="Sort" value={q.sort} onChange={e=>update({sort:e.target.value})}><option value="">{t('Recenti','Recent')}</option><option value="name">A – Z</option><option value="size">{t('Dimensione','Size')}</option><option value="mtime">{t('Modifica','Modified')}</option></select>}</div>
  {(q.subject||q.tag)&&<button onClick={()=>go('videos')}>× {t('Rimuovi filtro','Clear filter')}</button>}
  {v==='wall'?<VideoWall api={api} t={t} open={openStudio} suspended={!!drawing||!!studio} manage={manage}/>:v==='roulette'?<Roulette suspended={!!drawing} Player={VideoPlayer} api={api} t={t} manage={manage}/>:v==='explore'?<Explore api={api} open={openStudio} t={t} timestamp={timestamp} paused={!!studio||!!drawing} manage={manage}/>:v==='libraries'?<>
@@ -291,7 +293,7 @@ function App(){
        if(rows.length===1&&q.page>0)update({page:q.page-1})
        else refresh()
      }catch(e){fail(e)}
-   }}/>:<div className="grid">{rows.slice(0,v==='home'?8:36).map((r:Item,i:number)=>v==='tags'||v==='subjects'?<button key={i} className="group" onClick={()=>go('videos',v==='tags'?{tag:r.name}:{subject:r.name,library:r.library})}>{v==='subjects'?<SubjectCover key={r.cover} id={r.cover}/>:<I n={v}/>}<b>{r.name}</b> {r.total}<small>{r.path}</small></button>:
+   }}/>:<div className="grid">{rows.slice(0,v==='home'?8:36).map((r:Item,i:number)=>v==='tags'||v==='subjects'?<button key={i} className="group" onClick={()=>go('videos',v==='tags'?{tag:r.name}:{subject:r.name,library:r.library,cover:r.cover})}>{v==='subjects'?<SubjectCover key={r.cover} id={r.cover}/>:<I n={v}/>}<b>{r.name}</b> {r.total}<small>{r.path}</small></button>:
  <section className="card" key={[r.library,r.id,r.mtime].join("/")}>
  <button className="card-play" disabled={!canPlay(r)} aria-label={t('Riproduci ','Play ')+r.name} title={r.name} onClick={()=>openStudio(r)}>
    <span className={'cover c'+(+r.id%4)}><I n="videos"/>{canPlay(r)&&<CardPreview cacheKey={[r.library,r.id,r.mtime].join("/")} id={r.id} paused={!!studio||!!drawing}/>}<small>{canPlay(r)?r.name.split('.').pop():'OFFLINE'} · {size(r.bytes)}</small></span>

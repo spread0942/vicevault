@@ -81,7 +81,7 @@ export function Discover({api,t,open,go,history,rev,busy,timestamp,Cover}){
  }
  return <>
    {enabled&&shelf('resume',t('Continua a guardare','Continue watching'))}
-   {subject&&<button className="subject-day" onClick={()=>go('videos',{subject:subject.subject,library:subject.library})}>
+   {subject&&<button className="subject-day" onClick={()=>go('videos',{subject:subject.subject,library:subject.library,cover:subject.cover})}>
      <Cover key={subject.cover} id={subject.cover}/>
      <span><small>{t('Soggetto del giorno','Subject of the day')}</small><b>{subject.subject}</b>{subject.total} video</span>
    </button>}
