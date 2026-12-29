@@ -169,3 +169,26 @@ func (c *catalog) scan(lib row) {
 		q("UPDATE libraries SET status='online' WHERE id=?", id)
 	})
 }
+
+// Probe only library roots. A remounted path must still identify the same directory.
+func (c *catalog) checkDrives() {
+	if c.busy.Load() {
+		return
+	}
+	for _, lib := range c.db.q("SELECT id,path,identity,status FROM libraries WHERE status IN ('online','offline','error')") {
+		f, key, err := root(lib["path"])
+		if f != nil {
+			f.Close()
+		}
+		status := "offline"
+		if err == nil && key == lib["identity"] {
+			if lib["status"] == "error" {
+				continue
+			}
+			status = "online"
+		}
+		if status != lib["status"] {
+			c.db.q("UPDATE libraries SET status=? WHERE id=? AND identity=? AND status=?", status, lib["id"], lib["identity"], lib["status"])
+		}
+	}
+}

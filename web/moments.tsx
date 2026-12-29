@@ -66,7 +66,7 @@ export function Moments({rows,t,canPlay,open,remove,timestamp,paused}){
      return <section className="saved" key={row.moment}>
        <button className="moment" disabled={!ready} title={row.name} onClick={()=>open({...row,time})}>
          {ready&&<canvas hidden={!!failed[row.moment]} width="0" data-moment={row.moment}/>}
-         <small hidden={ready&&!failed[row.moment]}>{ready?t('Anteprima non disponibile','Preview unavailable'):t('Video non disponibile','Video unavailable')}</small>
+         <small hidden={ready&&!failed[row.moment]}>{ready?t('Anteprima non disponibile','Preview unavailable'):row.status==='offline'?t('Disco scollegato · Video non disponibile','Drive offline · Video unavailable'):t('Video non disponibile','Video unavailable')}</small>
          <span>{row.name}</span><b>{label}</b>
        </button>
        <button className="forget" onClick={()=>remove(row)}>{t('Rimuovi momento','Remove moment')}</button>

@@ -187,8 +187,19 @@ func TestCatalogHTTP(t *testing.T) {
 	}
 	call("removeMoment", `{"id":"`+moments[1]["moment"]+`"}`, 200)
 	must(os.Rename(lib, lib+"-offline"))
-	call("scan", `{"id":"1"}`, 200)
-	wait()
+	if !strings.Contains(call("drives", "{}", 200), "offline") {
+		t.Fatal("unplug not detected")
+	}
+	for _, view := range []string{"videos", "subjects", "tags", "likes", "home"} {
+		if result := strings.TrimSpace(call("list", `{"view":"`+view+`"}`, 200)); result != "[]" {
+			t.Fatal(view, result)
+		}
+	}
+	var state struct{ Stats row }
+	must(json.Unmarshal([]byte(call("state", "{}", 200)), &state))
+	if state.Stats["total"] != "0" || state.Stats["likes"] != "0" {
+		t.Fatal(state.Stats)
+	}
 	if !strings.Contains(call("state", "{}", 200), "offline") {
 		t.Fatal("offline")
 	}
@@ -200,7 +211,14 @@ func TestCatalogHTTP(t *testing.T) {
 		t.Fatal("missing offline moment")
 	}
 	must(os.Rename(lib+"-offline", lib))
+	if !strings.Contains(call("drives", "{}", 200), "online") || !strings.Contains(call("list", `{"view":"subjects"}`, 200), `"total":"6"`) {
+		t.Fatal("drive not restored")
+	}
+	d.q("UPDATE libraries SET status='offline'")
 	d.q("UPDATE libraries SET identity='old'")
+	if !strings.Contains(call("drives", "{}", 200), "offline") {
+		t.Fatal("wrong identity accepted")
+	}
 	call("reconnect", `{"id":"1","path":"/etc"}`, 409)
 	call("reconnect", `{"id":"1","path":"`+lib+`"}`, 200)
 	wait()

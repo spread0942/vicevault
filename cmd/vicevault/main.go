@@ -123,13 +123,17 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(q("SELECT v.id,v.name"+eligible+filter+" ORDER BY (v.id=?),random() LIMIT 8", append(args, p.ID)...))
 	case "daily", "shuffle":
 		send(a.db.daily(time.Now().Format(time.DateOnly), action == "shuffle"))
+	case "drives":
+		a.checkDrives()
+		send(q("SELECT id,status FROM libraries ORDER BY id"))
 	case "state":
-		libs := q("SELECT id,path,status,(SELECT count(*) FROM videos WHERE library=l.id) total FROM libraries l")
+		a.checkDrives()
+		libs := q("SELECT id,path,status,(SELECT count(*) FROM videos WHERE library=l.id) total FROM libraries l ORDER BY l.id")
 		allowed := []string{}
 		for path := range a.allowed {
 			allowed = append(allowed, path)
 		}
-		send(map[string]any{"history": a.db.historySettings(), "libraries": libs, "allowed": allowed, "busy": a.busy.Load(), "stats": q("SELECT count(*) total,count(*) FILTER(WHERE rating=1) likes,coalesce(sum(bytes),0) bytes FROM videos")[0]})
+		send(map[string]any{"history": a.db.historySettings(), "libraries": libs, "allowed": allowed, "busy": a.busy.Load(), "stats": q("SELECT count(*) total,count(*) FILTER(WHERE rating=1) likes,coalesce(sum(bytes),0) bytes FROM videos v JOIN libraries l ON l.id=v.library" + available)[0]})
 	case "add", "scan", "remove", "reconnect":
 		if !a.busy.CompareAndSwap(false, true) {
 			w.WriteHeader(409)
@@ -232,7 +236,10 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		args := []any{}
-		where := " WHERE 1"
+		where := available
+		if p.View == "moments" {
+			where = " WHERE 1"
+		}
 		if p.Search != "" {
 			where += " AND (instr(lower(v.path),lower(?)) OR EXISTS(SELECT 1 FROM visible_tags WHERE video=v.id AND instr(tag,lower(?))))"
 			args = append(args, p.Search, p.Search)
@@ -269,7 +276,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			sql = "SELECT min(v.id) cover,v.subject name,v.library,l.path,count(*) total FROM videos v JOIN libraries l ON l.id=v.library" + where + " AND v.subject<>'' GROUP BY v.library,v.subject ORDER BY v.subject COLLATE NOCASE,v.library"
 		}
 		if p.View == "tags" {
-			sql = "SELECT tag name,count(distinct video) total FROM visible_tags WHERE instr(tag,lower(?)) GROUP BY tag ORDER BY total DESC,tag"
+			sql = "SELECT tag name,count(distinct video) total FROM visible_tags JOIN videos v ON v.id=video JOIN libraries l ON l.id=v.library" + available + " AND instr(tag,lower(?)) GROUP BY tag ORDER BY total DESC,tag"
 			args = []any{p.Search}
 		}
 		send(q(sql+" LIMIT 37 OFFSET ?", append(args, p.Page*36)...))
@@ -301,15 +308,7 @@ func main() {
 		a.allowed[filepath.Clean(p)] = true
 	}
 	d.q("UPDATE libraries SET status='offline'")
-	for _, l := range d.q("SELECT * FROM libraries") {
-		f, id, err := root(l["path"])
-		if err == nil {
-			f.Close()
-			if l["identity"] == id {
-				d.q("UPDATE libraries SET status='online' WHERE id=?", l["id"])
-			}
-		}
-	}
+	a.checkDrives()
 	fmt.Println("ViceVault http://127.0.0.1:8080 • PID", strconv.Itoa(os.Getpid()))
 	server := http.Server{Handler: a, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	panic(server.Serve(listener))

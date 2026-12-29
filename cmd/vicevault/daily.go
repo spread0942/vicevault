@@ -1,7 +1,7 @@
 package main
 
-const eligible = ` FROM videos v JOIN libraries l ON l.id=v.library
- WHERE l.status IN ('online','scanning') AND v.available=1 AND v.rating>=0`
+const available = ` WHERE l.status IN ('online','scanning') AND v.available=1`
+const eligible = ` FROM videos v JOIN libraries l ON l.id=v.library` + available + ` AND v.rating>=0`
 
 func (d *database) daily(day string, shuffle bool) (pick row) {
 	d.tx(func(q query) {

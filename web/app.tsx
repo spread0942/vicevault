@@ -172,6 +172,9 @@ function VideoPlayer({id,t,startTime=0,catalog=false,startShots=false,close=unde
    {failed&&<p role="alert">{t('File non disponibile o formato non supportato dal browser. Prova un altro video.','File unavailable or unsupported by your browser. Try another video.')}</p>}
  </div>
 }
+function driveKey(libraries){
+ return libraries.map(l=>l.id+'-'+l.status).join(',')
+}
 function canPlay(video:Item){
  return video.available==='1'&&['online','scanning'].includes(video.status)
 }
@@ -189,6 +192,9 @@ function App(){
  }
  const [lang,setLang]=S(localStorage.lang==='en'?1:0),t=(it:string,en:string)=>lang?en:it
  const [privacy,hide]=S(localStorage.privacy==='1'),[menu,toggle]=S(false),[state,set]=S(null),[err,error]=S(''),[q,query]=S(initial),[rows,items]=S([]),[rev,reload]=S(0)
+ const libs=state?.libraries||[],drives=driveKey(libs)
+ const offline=libs.filter(l=>l.status==='offline')
+ const subjectOffline=offline.some(l=>l.id===q.library)
  const [daily,setDaily]=S(null),[changing,setChanging]=S(false)
  async function shuffle(){
    setChanging(true)
@@ -206,7 +212,7 @@ function App(){
    }
    loadDaily()
    return()=>{alive=false;clearTimeout(timer)}
- },[q.view,privacy,rev,state?.busy])
+ },[q.view,privacy,rev,state?.busy,drives])
  E(()=>{
    const failed=()=>error(t('Salvataggio della cronologia non riuscito.','Could not save playback history.'))
    window.addEventListener('playback-error',failed)
@@ -241,16 +247,40 @@ function App(){
  async function sync(){try{const s=await api('state');if(!alive)return;set(s);if(s.busy)timer=setTimeout(sync,1000)}catch(e){if(alive)fail(e)}}
  sync();return()=>{alive=false;clearTimeout(timer)}},[rev])
  E(()=>{
+   if(privacy||!drives||state.busy)return
+   let alive=true,pending=false
+   async function check(){
+     if(document.hidden||pending)return
+     pending=true
+     try{
+       const current=await api('drives')
+       if(alive&&driveKey(current)!==drives)refresh()
+     }catch{/* Retry on the next poll. */}
+     finally{pending=false}
+   }
+   const timer=setInterval(check,10000)
+   document.addEventListener('visibilitychange',check)
+   return()=>{
+     alive=false
+     clearInterval(timer)
+     document.removeEventListener('visibilitychange',check)
+   }
+ },[privacy,drives,state?.busy])
+ E(()=>{
    if(q.view!=='moments')return
    window.addEventListener('moment-saved',refresh)
    return()=>window.removeEventListener('moment-saved',refresh)
  },[q.view])
  E(()=>{if(privacy||q.view==='wall'||q.view==='roulette'||q.view==='explore'||q.view==='libraries')return
- let alive=true;const id=setTimeout(()=>api('list',q).then(data=>{if(alive)items(data)}).catch(e=>{if(alive)fail(e)}),150)
+ let alive=true;const id=setTimeout(()=>api('list',q).then(data=>{
+   if(!alive)return
+   if(!data.length&&q.page>0)update({page:0})
+   items(data)
+ }).catch(e=>{if(alive)fail(e)}),150)
  return()=>{alive=false;clearTimeout(id)}},[q,rev,privacy,state?.busy])
  const language=<button onClick={()=>setLang(1-lang)}>{lang?'IT':'EN'}</button>
  const alert=err&&<p role="alert">{err}</p>
- const v=q.view,libs=state?.libraries||[],stats=state?.stats
+ const v=q.view,stats=state?.stats
  if(privacy)return <main className="privacy"><section><Brand/><h1>Privacy Mode</h1><p>{t('Protezione visiva. Il catalogo resta accessibile.','Visual protection. The catalog remains accessible.')}</p><button className="hot" onClick={()=>hide(false)}>{t('Mostra catalogo','Show catalog')} · Alt P</button></section></main>
  const manage=<button className="hot" onClick={()=>go('libraries')}><I n="libraries"/>{t('Gestisci librerie','Manage libraries')}</button>
  return <History.Provider value={state?.history}><div className="shell">
@@ -264,6 +294,13 @@ function App(){
  <label className="search"><I n="search"/><input type="search" value={q.search} placeholder={t('Cerca video, soggetti, tag…','Search videos, subjects, tags…')} onChange={e=>{const search=e.target.value;if(v==='home'||v==='wall'||v==='roulette'||v==='explore'||v==='libraries')go('videos',{search});else update({search})}}/></label>
  {language}<button title="Privacy Mode · Alt P" aria-label="Privacy Mode" onClick={()=>hide(true)}><I n="privacy"/></button></header>
  <article>{alert}{state?.busy&&<p role="status">{t('Scansione in corso…','Scanning…')}</p>}
+ {!!offline.length&&v!=='libraries'&&<div className="drive-notice" role="status">
+   <div><b>{t('Disco scollegato o non riconosciuto','Drive disconnected or unrecognized')}</b>
+     <span>{t('Video e soggetti nascosti finché la libreria non torna disponibile.','Videos and subjects are hidden until the library is available again.')}</span>
+     {offline.map(l=><small key={l.id}>{l.path}</small>)}
+   </div>
+   <button onClick={()=>go('libraries')}><I n="libraries"/>{t('Librerie','Libraries')}</button>
+ </div>}
  {v==='home'&&<section className="hero"><div className="dial"><img src="vault.svg" alt=""/></div><small>VICEVAULT &nbsp; / &nbsp; 01</small><h1>{t('Il tuo archivio','Your archive')}<em>.</em></h1><p>{stats?.total||0} video · {size(stats?.bytes||'0')} · {stats?.likes||0} {t('preferiti','favorites')}</p>{manage}</section>}
  {v==='home'&&daily&&<section className="line daily" aria-live="polite">
    <div><small>{t('Video del giorno','Video of the day')}</small>
@@ -273,16 +310,16 @@ function App(){
    {daily.another&&<button className="hot" disabled={changing||state?.busy} onClick={shuffle}>↻ {t('Mostra un altro','Show another')}</button>}
    {!studio&&<VideoPlayer key={daily.id} id={daily.id} t={t}/>}
  </section>}
- {v==='home'&&<Discover api={api} t={t} open={openStudio} go={go} history={state?.history} rev={rev} busy={state?.busy} timestamp={timestamp} Cover={SubjectCover}/>}
- {q.subject&&q.cover&&<SubjectProfile key={q.cover} id={q.cover} name={q.subject} t={t}/>}
- <div className="line"><h2>{v==='home'?t('Aggiunti di recente','Recently added'):q.tag||(q.subject&&q.cover?t('Video','Videos'):q.subject)||names[v][lang]}</h2>
+ {v==='home'&&<Discover api={api} t={t} open={openStudio} go={go} history={state?.history} rev={rev+'-'+drives} busy={state?.busy} timestamp={timestamp} Cover={SubjectCover}/>}
+ {q.subject&&q.cover&&!subjectOffline&&<SubjectProfile key={q.cover} id={q.cover} name={q.subject} t={t}/>}
+ <div className="line"><h2>{v==='home'?t('Aggiunti di recente','Recently added'):q.tag||(subjectOffline?t('Soggetto non disponibile','Subject unavailable'):q.subject&&q.cover?t('Video','Videos'):q.subject)||names[v][lang]}</h2>
  {v==='home'?<button onClick={()=>go('videos')}>{t('Vedi tutti','View all')} →</button>:['videos','likes','dislikes'].includes(v)&&<select aria-label="Sort" value={q.sort} onChange={e=>update({sort:e.target.value})}><option value="">{t('Recenti','Recent')}</option><option value="name">A – Z</option><option value="size">{t('Dimensione','Size')}</option><option value="mtime">{t('Modifica','Modified')}</option></select>}</div>
  {(q.subject||q.tag)&&<button onClick={()=>go('videos')}>× {t('Rimuovi filtro','Clear filter')}</button>}
  {v==='wall'?<VideoWall api={api} t={t} open={openStudio} suspended={!!drawing||!!studio} manage={manage}/>:v==='roulette'?<Roulette suspended={!!drawing} Player={VideoPlayer} api={api} t={t} manage={manage}/>:v==='explore'?<Explore api={api} open={openStudio} t={t} timestamp={timestamp} paused={!!studio||!!drawing} manage={manage}/>:v==='libraries'?<>
  <HistorySettings history={state?.history} t={t} act={act}/>
  <section className="box"><h3>{t('Directory autorizzate','Authorized directories')}</h3><p>{t('Indica le directory all’avvio. Esempio','Specify directories at startup. Example')}</p><code>./start.sh "/mnt/disco1/video"</code>
  {state?.allowed.filter(path=>!libs.some(l=>l.path===path)).map(path=><div key={path} className="line"><b>{path}</b><button disabled={state.busy} className="hot" onClick={()=>act('add',{path})}>+ {t('Aggiungi','Add')}</button></div>)}</section>
- {libs.map(l=><section key={l.id} className="box"><h3>{l.path}</h3><p>{l.total} video · {l.status}</p><div className="line">{l.status==='offline'&&<button className="hot" disabled={state.busy} onClick={()=>confirm(t('Confermi che è la stessa libreria? I file con lo stesso percorso erediteranno tag e preferenze.','Confirm this is the same library. Files at matching paths will inherit tags and ratings.')+'\n'+l.path)&&act('reconnect',{id:l.id,path:l.path})}>{t('Ricollega','Reconnect')}</button>}<button disabled={state.busy} onClick={()=>act('scan',{id:l.id})}>{t('Riscansiona','Rescan')}</button><button disabled={state.busy} onClick={()=>confirm(t('Rimuovere libreria, preferenze e momenti dal catalogo? I file restano sul disco.','Remove library, preferences and saved moments from catalog? Files stay on disk.'))&&act('remove',{id:l.id})}>{t('Rimuovi dal catalogo','Remove from catalog')}</button></div></section>)}
+ {libs.map(l=><section key={l.id} className="box"><h3>{l.path}</h3><p>{l.total} video · {l.status==='offline'?t('Disco scollegato o non riconosciuto','Drive disconnected or unrecognized'):l.status}</p><div className="line">{l.status==='offline'&&<button className="hot" disabled={state.busy} onClick={()=>confirm(t('Confermi che è la stessa libreria? I file con lo stesso percorso erediteranno tag e preferenze.','Confirm this is the same library. Files at matching paths will inherit tags and ratings.')+'\n'+l.path)&&act('reconnect',{id:l.id,path:l.path})}>{t('Ricollega','Reconnect')}</button>}<button disabled={state.busy} onClick={()=>act('scan',{id:l.id})}>{t('Riscansiona','Rescan')}</button><button disabled={state.busy} onClick={()=>confirm(t('Rimuovere libreria, preferenze e momenti dal catalogo? I file restano sul disco.','Remove library, preferences and saved moments from catalog? Files stay on disk.'))&&act('remove',{id:l.id})}>{t('Rimuovi dal catalogo','Remove from catalog')}</button></div></section>)}
  <label><input type="checkbox" defaultChecked={localStorage.privacy==='1'} onChange={e=>localStorage.privacy=e.target.checked?'1':'0'}/> Privacy Mode {t('all’apertura','at startup')}</label></>:<>
  {!rows.length&&<section className="empty"><I n="videos"/><h3>{v==='moments'&&!q.search?t('Usa ★ Salva momento nel lettore per ritrovare qui le tue scene.','Use ★ Save moment in the player to find your scenes here.'):libs.length?t('Nessun risultato','No results'):t('La cassaforte è vuota','The vault is empty')}</h3>{!libs.length&&manage}</section>}
  {v==='moments'?<Moments rows={rows} t={t} canPlay={canPlay} open={openStudio} timestamp={timestamp} paused={!!studio||!!drawing}
