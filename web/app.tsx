@@ -1,3 +1,4 @@
+import {CompatibilityPanel} from './compatibilityPanel'
 import {SubjectProfile} from './subjectProfile'
 import {CardPreview} from './cardPreview'
 import {Discover,History,HistorySettings,usePlayback} from './discover'
@@ -317,6 +318,7 @@ function App(){
  {(q.subject||q.tag)&&<button onClick={()=>go('videos')}>× {t('Rimuovi filtro','Clear filter')}</button>}
  {v==='wall'?<VideoWall api={api} t={t} open={openStudio} suspended={!!drawing||!!studio} manage={manage}/>:v==='roulette'?<Roulette suspended={!!drawing} Player={VideoPlayer} api={api} t={t} manage={manage}/>:v==='explore'?<Explore api={api} open={openStudio} t={t} timestamp={timestamp} paused={!!studio||!!drawing} manage={manage}/>:v==='libraries'?<>
  <HistorySettings history={state?.history} t={t} act={act}/>
+ <CompatibilityPanel api={api} t={t} libs={libs} busy={state?.busy}/>
  <section className="box"><h3>{t('Directory autorizzate','Authorized directories')}</h3><p>{t('Indica le directory all’avvio. Esempio','Specify directories at startup. Example')}</p><code>./start.sh "/mnt/disco1/video"</code>
  {state?.allowed.filter(path=>!libs.some(l=>l.path===path)).map(path=><div key={path} className="line"><b>{path}</b><button disabled={state.busy} className="hot" onClick={()=>act('add',{path})}>+ {t('Aggiungi','Add')}</button></div>)}</section>
  {libs.map(l=><section key={l.id} className="box"><h3>{l.path}</h3><p>{l.total} video · {l.status==='offline'?t('Disco scollegato o non riconosciuto','Drive disconnected or unrecognized'):l.status}</p><div className="line">{l.status==='offline'&&<button className="hot" disabled={state.busy} onClick={()=>confirm(t('Confermi che è la stessa libreria? I file con lo stesso percorso erediteranno tag e preferenze.','Confirm this is the same library. Files at matching paths will inherit tags and ratings.')+'\n'+l.path)&&act('reconnect',{id:l.id,path:l.path})}>{t('Ricollega','Reconnect')}</button>}<button disabled={state.busy} onClick={()=>act('scan',{id:l.id})}>{t('Riscansiona','Rescan')}</button><button disabled={state.busy} onClick={()=>confirm(t('Rimuovere libreria, preferenze e momenti dal catalogo? I file restano sul disco.','Remove library, preferences and saved moments from catalog? Files stay on disk.'))&&act('remove',{id:l.id})}>{t('Rimuovi dal catalogo','Remove from catalog')}</button></div></section>)}
