@@ -1,116 +1,4 @@
 (() => {
-  // history.ts
-  function trackPlayback(video, save) {
-    let playing = false, last = 0, dirty = false;
-    function start() {
-      playing = true;
-      dirty = true;
-      last = performance.now();
-    }
-    function write(final) {
-      if (!dirty || video.seeking || !Number.isFinite(video.duration) || video.duration <= 0) return;
-      const duration = Math.round(video.duration * 1e3);
-      if (!duration) return;
-      const ms = video.ended ? duration : Math.min(duration, Math.max(0, Math.round(video.currentTime * 1e3)));
-      dirty = false;
-      save({ ms, duration }, final);
-    }
-    function update() {
-      if (!playing || video.seeking) return;
-      dirty = true;
-      const now = performance.now();
-      if (now - last >= 1e4) {
-        last = now;
-        write(false);
-      }
-    }
-    function finish() {
-      if (!playing) return;
-      playing = false;
-      dirty = true;
-      write(true);
-    }
-    function flush() {
-      if (playing) write(true);
-    }
-    const events = { playing: start, timeupdate: update, pause: finish, ended: finish };
-    for (const [event, callback] of Object.entries(events)) video.addEventListener(event, callback);
-    window.addEventListener("pagehide", flush);
-    if (!video.paused && video.readyState >= 3) start();
-    return () => {
-      finish();
-      for (const [event, callback] of Object.entries(events)) video.removeEventListener(event, callback);
-      window.removeEventListener("pagehide", flush);
-    };
-  }
-
-  // discover.tsx
-  var { useState: S, useEffect: E } = React;
-  var History = React.createContext(null);
-  function usePlayback(player, id, api2, automatic) {
-    const history = React.useContext(History);
-    React.useLayoutEffect(() => {
-      if (automatic || !id || history?.enabled !== "1") return;
-      let pending = Promise.resolve();
-      return trackPlayback(player.current, (point, final) => {
-        pending = pending.then(() => api2("progress", { id, revision: history.revision, ...point })).then((saved) => {
-          if (saved && final) window.dispatchEvent(new Event("playback-saved"));
-        }).catch(() => window.dispatchEvent(new Event("playback-error")));
-      });
-    }, [id, automatic, history?.enabled, history?.revision]);
-  }
-  function HistorySettings({ history, t, act }) {
-    if (!history) return null;
-    const enabled = history.enabled === "1";
-    return /* @__PURE__ */ React.createElement("section", { className: "box" }, /* @__PURE__ */ React.createElement("h3", null, t("Cronologia di visione", "Viewing history")), /* @__PURE__ */ React.createElement("p", null, t("Il catalogo conserva sul PC l\u2019ultima posizione, la durata e la data per ogni video. Chi usa questo catalogo pu\xF2 vederle. Disattivando la cronologia nascondi le sezioni personali e interrompi i salvataggi.", "The catalog stores the last position, duration and date for each video on this PC. Anyone using this catalog can see them. Turning history off hides personalized sections and stops recording.")), /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: enabled, onChange: () => act("history", { enabled: !enabled }) }), " ", t("Registra le visualizzazioni", "Record playback")), /* @__PURE__ */ React.createElement("button", { onClick: () => {
-      if (confirm(t("Cancellare tutta la cronologia del catalogo? Momenti e preferiti resteranno salvati.", "Clear viewing history for the entire catalog? Saved moments and favorites will remain."))) act("clearHistory");
-    } }, t("Cancella cronologia", "Clear history"))));
-  }
-  function Discover({ api: api2, t, open, go, history, rev, busy, timestamp: timestamp2, Cover }) {
-    const [data, set] = S(null), [round, shuffle] = S(0), [failed, fail] = S(false);
-    const enabled = history?.enabled === "1";
-    E(() => {
-      if (busy || !history) return;
-      let alive = true, seq = 0, timer;
-      async function load(keep = false) {
-        const request = ++seq;
-        try {
-          const result = await api2("discover");
-          if (!alive || seq !== request) return;
-          fail(false);
-          set((old) => keep && old ? { ...result, random: old.random } : result);
-        } catch {
-          if (alive && seq === request) fail(true);
-        }
-      }
-      function daily() {
-        load();
-        const midnight = /* @__PURE__ */ new Date();
-        midnight.setHours(24, 0, 0, 0);
-        timer = setTimeout(daily, midnight.getTime() - Date.now() + 100);
-      }
-      daily();
-      const changed = () => load(true);
-      window.addEventListener("playback-saved", changed);
-      return () => {
-        alive = false;
-        clearTimeout(timer);
-        window.removeEventListener("playback-saved", changed);
-      };
-    }, [rev, round, busy, history?.revision]);
-    const retry = () => shuffle((n) => n + 1);
-    if (failed) return /* @__PURE__ */ React.createElement("button", { onClick: retry }, t("Suggerimenti non disponibili. Riprova", "Suggestions unavailable. Retry"));
-    if (!data?.random?.length) return null;
-    const subject = data.subject;
-    function shelf(key, title) {
-      const rows = data[key] || [];
-      if (!rows.length) return null;
-      const resume = key === "resume";
-      return /* @__PURE__ */ React.createElement("section", { className: "shelf" }, /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("h2", null, title), key === "random" && /* @__PURE__ */ React.createElement("button", { onClick: retry }, "\u21BB ", t("Rimescola", "Shuffle"))), /* @__PURE__ */ React.createElement("div", { className: "shelf-list" }, rows.map((r, i) => /* @__PURE__ */ React.createElement("button", { key: r.id, title: r.name, onClick: () => open({ ...r, time: resume ? +r.ms / 1e3 : 0 }) }, /* @__PURE__ */ React.createElement("span", { className: "cover c" + i % 4 }, "\u25B6"), /* @__PURE__ */ React.createElement("b", null, r.name), resume ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { max: +r.duration, value: +r.ms }), /* @__PURE__ */ React.createElement("span", null, timestamp2(+r.ms / 1e3), " / ", timestamp2(+r.duration / 1e3))) : /* @__PURE__ */ React.createElement("span", null, r.watched ? new Date(+r.watched * 1e3).toLocaleDateString(t("it", "en")) : r.subject)))));
-    }
-    return /* @__PURE__ */ React.createElement(React.Fragment, null, enabled && shelf("resume", t("Continua a guardare", "Continue watching")), subject && /* @__PURE__ */ React.createElement("button", { className: "subject-day", onClick: () => go("videos", { subject: subject.subject, library: subject.library }) }, /* @__PURE__ */ React.createElement(Cover, { key: subject.cover, id: subject.cover }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("small", null, t("Soggetto del giorno", "Subject of the day")), /* @__PURE__ */ React.createElement("b", null, subject.subject), subject.total, " video")), shelf("random", t("Dieci video casuali", "Ten random videos")), enabled && shelf("unseen", t("Mai guardati", "Never watched")), enabled && shelf("forgotten", t("Dimenticati da tempo", "Long forgotten")), enabled && shelf("favorites", t("Preferiti che non guardi da mesi", "Favorites you haven\u2019t watched in months")), /* @__PURE__ */ React.createElement("div", { className: "line history-note" }, /* @__PURE__ */ React.createElement("span", null, enabled ? t("Cronologia attiva per questo catalogo.", "History is on for this catalog.") : t("Attiva la cronologia per riprendere i video e scoprire quelli mai guardati.", "Enable history to resume videos and discover unwatched ones.")), /* @__PURE__ */ React.createElement("button", { onClick: () => go("libraries") }, t("Gestisci cronologia", "Manage history"), " \u2192")));
-  }
-
   // frames.ts
   var limit = 120;
   function seconds(value) {
@@ -174,7 +62,7 @@
     return new Promise((resolve, reject) => {
       signal.throwIfAborted();
       const finish = () => {
-        clearTimeout(timer);
+        clearTimeout(timer2);
         video.removeEventListener(event, ok);
         video.removeEventListener("error", fail);
         signal.removeEventListener("abort", fail);
@@ -187,7 +75,7 @@
         finish();
         reject(new Error(event));
       };
-      const timer = setTimeout(fail, 2e4);
+      const timer2 = setTimeout(fail, 2e4);
       video.addEventListener(event, ok);
       video.addEventListener("error", fail);
       signal.addEventListener("abort", fail);
@@ -364,9 +252,9 @@
     throw new Error("No playable video");
   }
   function poseQueue(videos, sources, show, status, maxPoses = Infinity) {
-    let presented = 0, active = -1, previous = "", pending = null, waiting = false, closed = false;
+    let presented = 0, active2 = -1, previous = "", pending = null, waiting2 = false, closed = false;
     function prepare() {
-      const slot = active === 0 ? 1 : 0;
+      const slot = active2 === 0 ? 1 : 0;
       const controller = new AbortController();
       const task = { slot, controller, result: null, failed: false };
       pending = task;
@@ -379,34 +267,34 @@
           if (controller.signal.aborted) return;
           task.failed = true;
         }
-        if (waiting && pending === task) present();
+        if (waiting2 && pending === task) present();
       }
       load();
     }
     function present() {
       const task = pending;
       pending = null;
-      waiting = false;
+      waiting2 = false;
       if (task.failed) {
         status("error");
         return;
       }
-      active = task.slot;
+      active2 = task.slot;
       previous = task.result.id;
       presented++;
-      show(active, task.result);
+      show(active2, task.result);
       if (!closed && presented < maxPoses) prepare();
     }
     function next() {
       if (closed || presented >= maxPoses) return;
-      if (waiting) {
+      if (waiting2) {
         pending.controller.abort();
         pending = null;
       }
       if (!pending) prepare();
       if (pending.result || pending.failed) present();
       else {
-        waiting = true;
+        waiting2 = true;
         status("loading");
       }
     }
@@ -447,19 +335,248 @@
     };
   }
 
+  // cardPreview.tsx
+  var cache = /* @__PURE__ */ new Map();
+  var waiting = /* @__PURE__ */ new Set();
+  var active = null;
+  var timer;
+  function schedule() {
+    if (active || timer || !waiting.size) return;
+    timer = setTimeout(async () => {
+      timer = void 0;
+      if (document.hidden) return;
+      const job = Array.from(waiting).find((j) => j.hover) || waiting.values().next().value;
+      if (!job) return;
+      waiting.delete(job);
+      active = job;
+      const video = document.createElement("video");
+      video.muted = true;
+      video.preload = "metadata";
+      const { signal } = job.controller = new AbortController();
+      const timeout = setTimeout(() => job.controller?.abort(), 8e3);
+      try {
+        const index = job.frames.length;
+        await loadPose(video, [job], signal, void 0, (d) => d * (0.05 + 0.9 * ((job.start + index / 4) % 1)));
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 384 / video.videoWidth, 240 / video.videoHeight);
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.75));
+        if (blob && !signal.aborted) {
+          job.frames.push(blob);
+          cache.delete(job.key);
+          cache.set(job.key, job.frames);
+          if (cache.size > 108) cache.delete(cache.keys().next().value);
+          job.show(job.frames.slice());
+          if (job.hover && job.frames.length < 4) waiting.add(job);
+        }
+      } catch {
+      } finally {
+        clearTimeout(timeout);
+        video.removeAttribute("src");
+        video.load();
+        active = null;
+        schedule();
+      }
+    }, 120);
+  }
+  function cancel(job) {
+    waiting.delete(job);
+    if (active === job) job.controller?.abort();
+  }
+  function CardPreview({ id, cacheKey, paused }) {
+    const ref = React.useRef(null);
+    const [frames, show] = React.useState(() => cache.get(cacheKey) || []);
+    const [hover, setHover] = React.useState(false);
+    const [index, select] = React.useState(0);
+    React.useEffect(() => {
+      if (paused) {
+        setHover(false);
+        select(0);
+        return;
+      }
+      const button = ref.current.closest("button");
+      const job = { id, key: cacheKey, frames: frames.slice(), start: Math.random(), hover: false, show };
+      let near = false, delay;
+      function update() {
+        if (document.hidden || !near || job.frames.length >= (job.hover ? 4 : 1)) cancel(job);
+        else if (active !== job) {
+          waiting.add(job);
+          schedule();
+        }
+      }
+      function enter() {
+        delay = setTimeout(() => {
+          job.hover = true;
+          setHover(true);
+          update();
+        }, 300);
+      }
+      function leave() {
+        clearTimeout(delay);
+        job.hover = false;
+        setHover(false);
+        select(0);
+        update();
+      }
+      const observer = new IntersectionObserver(([entry]) => {
+        near = entry.isIntersecting;
+        update();
+      }, { rootMargin: "240px" });
+      observer.observe(button);
+      button.addEventListener("mouseenter", enter);
+      button.addEventListener("mouseleave", leave);
+      document.addEventListener("visibilitychange", update);
+      return () => {
+        observer.disconnect();
+        button.removeEventListener("mouseenter", enter);
+        button.removeEventListener("mouseleave", leave);
+        document.removeEventListener("visibilitychange", update);
+        clearTimeout(delay);
+        cancel(job);
+      };
+    }, [paused]);
+    React.useEffect(() => {
+      if (!hover || frames.length < 2) return;
+      const interval = setInterval(() => select((i) => (i + 1) % frames.length), 950);
+      return () => clearInterval(interval);
+    }, [hover, frames.length]);
+    const frame = frames[hover ? index : 0];
+    React.useEffect(() => {
+      if (!frame) return;
+      const url = URL.createObjectURL(frame);
+      ref.current.src = url;
+      return () => URL.revokeObjectURL(url);
+    }, [frame]);
+    return /* @__PURE__ */ React.createElement("img", { ref, alt: "", hidden: !frame, decoding: "async" });
+  }
+
+  // history.ts
+  function trackPlayback(video, save) {
+    let playing = false, last = 0, dirty = false;
+    function start() {
+      playing = true;
+      dirty = true;
+      last = performance.now();
+    }
+    function write(final) {
+      if (!dirty || video.seeking || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      const duration = Math.round(video.duration * 1e3);
+      if (!duration) return;
+      const ms = video.ended ? duration : Math.min(duration, Math.max(0, Math.round(video.currentTime * 1e3)));
+      dirty = false;
+      save({ ms, duration }, final);
+    }
+    function update() {
+      if (!playing || video.seeking) return;
+      dirty = true;
+      const now = performance.now();
+      if (now - last >= 1e4) {
+        last = now;
+        write(false);
+      }
+    }
+    function finish() {
+      if (!playing) return;
+      playing = false;
+      dirty = true;
+      write(true);
+    }
+    function flush() {
+      if (playing) write(true);
+    }
+    const events = { playing: start, timeupdate: update, pause: finish, ended: finish };
+    for (const [event, callback] of Object.entries(events)) video.addEventListener(event, callback);
+    window.addEventListener("pagehide", flush);
+    if (!video.paused && video.readyState >= 3) start();
+    return () => {
+      finish();
+      for (const [event, callback] of Object.entries(events)) video.removeEventListener(event, callback);
+      window.removeEventListener("pagehide", flush);
+    };
+  }
+
+  // discover.tsx
+  var { useState: S, useEffect: E } = React;
+  var History = React.createContext(null);
+  function usePlayback(player, id, api2, automatic) {
+    const history = React.useContext(History);
+    React.useLayoutEffect(() => {
+      if (automatic || !id || history?.enabled !== "1") return;
+      let pending = Promise.resolve();
+      return trackPlayback(player.current, (point, final) => {
+        pending = pending.then(() => api2("progress", { id, revision: history.revision, ...point })).then((saved) => {
+          if (saved && final) window.dispatchEvent(new Event("playback-saved"));
+        }).catch(() => window.dispatchEvent(new Event("playback-error")));
+      });
+    }, [id, automatic, history?.enabled, history?.revision]);
+  }
+  function HistorySettings({ history, t, act }) {
+    if (!history) return null;
+    const enabled = history.enabled === "1";
+    return /* @__PURE__ */ React.createElement("section", { className: "box" }, /* @__PURE__ */ React.createElement("h3", null, t("Cronologia di visione", "Viewing history")), /* @__PURE__ */ React.createElement("p", null, t("Il catalogo conserva sul PC l\u2019ultima posizione, la durata e la data per ogni video. Chi usa questo catalogo pu\xF2 vederle. Disattivando la cronologia nascondi le sezioni personali e interrompi i salvataggi.", "The catalog stores the last position, duration and date for each video on this PC. Anyone using this catalog can see them. Turning history off hides personalized sections and stops recording.")), /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: enabled, onChange: () => act("history", { enabled: !enabled }) }), " ", t("Registra le visualizzazioni", "Record playback")), /* @__PURE__ */ React.createElement("button", { onClick: () => {
+      if (confirm(t("Cancellare tutta la cronologia del catalogo? Momenti e preferiti resteranno salvati.", "Clear viewing history for the entire catalog? Saved moments and favorites will remain."))) act("clearHistory");
+    } }, t("Cancella cronologia", "Clear history"))));
+  }
+  function Discover({ api: api2, t, open, go, history, rev, busy, timestamp: timestamp2, Cover }) {
+    const [data, set] = S(null), [round, shuffle] = S(0), [failed, fail] = S(false);
+    const enabled = history?.enabled === "1";
+    E(() => {
+      if (busy || !history) return;
+      let alive = true, seq = 0, timer2;
+      async function load(keep = false) {
+        const request = ++seq;
+        try {
+          const result = await api2("discover");
+          if (!alive || seq !== request) return;
+          fail(false);
+          set((old) => keep && old ? { ...result, random: old.random } : result);
+        } catch {
+          if (alive && seq === request) fail(true);
+        }
+      }
+      function daily() {
+        load();
+        const midnight = /* @__PURE__ */ new Date();
+        midnight.setHours(24, 0, 0, 0);
+        timer2 = setTimeout(daily, midnight.getTime() - Date.now() + 100);
+      }
+      daily();
+      const changed = () => load(true);
+      window.addEventListener("playback-saved", changed);
+      return () => {
+        alive = false;
+        clearTimeout(timer2);
+        window.removeEventListener("playback-saved", changed);
+      };
+    }, [rev, round, busy, history?.revision]);
+    const retry = () => shuffle((n) => n + 1);
+    if (failed) return /* @__PURE__ */ React.createElement("button", { onClick: retry }, t("Suggerimenti non disponibili. Riprova", "Suggestions unavailable. Retry"));
+    if (!data?.random?.length) return null;
+    const subject = data.subject;
+    function shelf(key, title) {
+      const rows = data[key] || [];
+      if (!rows.length) return null;
+      const resume = key === "resume";
+      return /* @__PURE__ */ React.createElement("section", { className: "shelf" }, /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("h2", null, title), key === "random" && /* @__PURE__ */ React.createElement("button", { onClick: retry }, "\u21BB ", t("Rimescola", "Shuffle"))), /* @__PURE__ */ React.createElement("div", { className: "shelf-list" }, rows.map((r, i) => /* @__PURE__ */ React.createElement("button", { key: r.id, title: r.name, onClick: () => open({ ...r, time: resume ? +r.ms / 1e3 : 0 }) }, /* @__PURE__ */ React.createElement("span", { className: "cover c" + i % 4 }, "\u25B6"), /* @__PURE__ */ React.createElement("b", null, r.name), resume ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { max: +r.duration, value: +r.ms }), /* @__PURE__ */ React.createElement("span", null, timestamp2(+r.ms / 1e3), " / ", timestamp2(+r.duration / 1e3))) : /* @__PURE__ */ React.createElement("span", null, r.watched ? new Date(+r.watched * 1e3).toLocaleDateString(t("it", "en")) : r.subject)))));
+    }
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, enabled && shelf("resume", t("Continua a guardare", "Continue watching")), subject && /* @__PURE__ */ React.createElement("button", { className: "subject-day", onClick: () => go("videos", { subject: subject.subject, library: subject.library }) }, /* @__PURE__ */ React.createElement(Cover, { key: subject.cover, id: subject.cover }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("small", null, t("Soggetto del giorno", "Subject of the day")), /* @__PURE__ */ React.createElement("b", null, subject.subject), subject.total, " video")), shelf("random", t("Dieci video casuali", "Ten random videos")), enabled && shelf("unseen", t("Mai guardati", "Never watched")), enabled && shelf("forgotten", t("Dimenticati da tempo", "Long forgotten")), enabled && shelf("favorites", t("Preferiti che non guardi da mesi", "Favorites you haven\u2019t watched in months")), /* @__PURE__ */ React.createElement("div", { className: "line history-note" }, /* @__PURE__ */ React.createElement("span", null, enabled ? t("Cronologia attiva per questo catalogo.", "History is on for this catalog.") : t("Attiva la cronologia per riprendere i video e scoprire quelli mai guardati.", "Enable history to resume videos and discover unwatched ones.")), /* @__PURE__ */ React.createElement("button", { onClick: () => go("libraries") }, t("Gestisci cronologia", "Manage history"), " \u2192")));
+  }
+
   // wallPlayback.ts
   function wallLoader(sources) {
-    let active = 0;
+    let active2 = 0;
     const pending = [];
     const rejected = /* @__PURE__ */ new Set();
     const assigned = /* @__PURE__ */ new Map();
     function pump() {
-      while (active < 2 && pending.length) {
+      while (active2 < 2 && pending.length) {
         const job = pending.shift();
         if (job.signal.aborted) continue;
-        active++;
+        active2++;
         run(job).finally(() => {
-          active--;
+          active2--;
           pump();
         });
       }
@@ -679,7 +796,7 @@
     return Math.random() * (duration > seconds2 ? duration - seconds2 : duration / 2);
   }
   function roulette(video, sources, seconds2, update) {
-    let active = null, clip = null, held = false, closed = false, ready = false;
+    let active2 = null, clip = null, held = false, closed = false, ready = false;
     let elapsed = 0, previous = 0, seeking = false, suspended = false;
     function remaining() {
       return Math.max(0, Math.ceil(seconds2 - elapsed - 1e-6));
@@ -713,9 +830,9 @@
       publish("failed");
     }
     async function next() {
-      if (closed || active) return;
+      if (closed || active2) return;
       const controller = new AbortController();
-      active = controller;
+      active2 = controller;
       const signal = controller.signal;
       ready = false;
       held = false;
@@ -741,7 +858,7 @@
       } catch {
         if (!signal.aborted) publish("failed");
       } finally {
-        active = null;
+        active2 = null;
       }
     }
     function toggle() {
@@ -769,7 +886,7 @@
     for (const [event, handler] of Object.entries(handlers)) video.addEventListener(event, handler);
     function close() {
       closed = true;
-      active?.abort();
+      active2?.abort();
       for (const [event, handler] of Object.entries(handlers)) video.removeEventListener(event, handler);
       video.pause();
       video.removeAttribute("src");
@@ -1274,13 +1391,13 @@
       if (job.current || saving) return;
       const burst = center2 !== void 0;
       const batch = [];
-      const schedule = burst ? burstTimes(center2, duration) : now ? [player.current.currentTime] : plan(mode, duration, from, to, +count, +step, manual);
+      const schedule2 = burst ? burstTimes(center2, duration) : now ? [player.current.currentTime] : plan(mode, duration, from, to, +count, +step, manual);
       warn("");
-      if (burst && frames.length + schedule.length > limit) {
+      if (burst && frames.length + schedule2.length > limit) {
         warn(t("Spazio insufficiente per la raffica. Elimina qualche scatto prima di riprovare.", "Not enough room for a burst. Remove some shots and try again."));
         return;
       }
-      if (!schedule.length || now && frames.length >= limit) {
+      if (!schedule2.length || now && frames.length >= limit) {
         warn(t("Controlla i tempi e la quantit\xE0. Massimo 120 scatti.", "Check times and count. Maximum 120 shots."));
         return;
       }
@@ -1288,7 +1405,7 @@
       job.current = controller;
       const signal = controller.signal;
       const video = now ? player.current : document.createElement("video");
-      report({ done: 0, total: schedule.length, burst });
+      report({ done: 0, total: schedule2.length, burst });
       try {
         const first = now ? await snapshot(video) : null;
         signal.throwIfAborted();
@@ -1307,10 +1424,10 @@
         }
         const measure = burst ? measureDetail(video) : null;
         const a = seconds(from), b = to.trim() ? seconds(to) : duration;
-        for (const [i, requested] of schedule.entries()) {
+        for (const [i, requested] of schedule2.entries()) {
           signal.throwIfAborted();
-          const low = a + i * (b - a) / schedule.length;
-          const high = a + (i + 1) * (b - a) / schedule.length;
+          const low = a + i * (b - a) / schedule2.length;
+          const high = a + (i + 1) * (b - a) / schedule2.length;
           const options = !burst && mode === "random" && sharp && !now ? candidates(requested, low, high) : [requested];
           const time = now ? requested : await seekShot(video, options, signal);
           const score = measure?.();
@@ -1324,7 +1441,7 @@
           const frame = { url: keep(blob), blob, time, selected: false };
           if (burst) batch.push({ ...frame, score, burst: true });
           else set((list) => [...list, frame]);
-          report({ done: i + 1, total: schedule.length, burst });
+          report({ done: i + 1, total: schedule2.length, burst });
         }
       } catch (err) {
         if (!signal.aborted && err.message === "stripes") {
@@ -1547,10 +1664,10 @@
         if (document.hidden) pause();
       };
       document.addEventListener("visibilitychange", hidden);
-      const timer = setInterval(() => {
+      const timer2 = setInterval(() => {
         const ms = deadline.current - performance.now();
         if (ms <= 0) {
-          clearInterval(timer);
+          clearInterval(timer2);
           advance();
         } else {
           if (warning.current(ms)) audio.play(false);
@@ -1558,7 +1675,7 @@
         }
       }, 100);
       return () => {
-        clearInterval(timer);
+        clearInterval(timer2);
         document.removeEventListener("visibilitychange", hidden);
       };
     }, [phase, live, stage]);
@@ -1662,7 +1779,7 @@
   }
   function Drawing({ Player, initial: initial3, close, api: api2, t }) {
     const [watch, setWatch] = S4(null), [mode, choose] = S4("free");
-    const [source, select] = S4(initial3), [duration, setDuration] = S4("60"), [active, start] = S4(false);
+    const [source, select] = S4(initial3), [duration, setDuration] = S4("60"), [active2, start] = S4(false);
     const [query, search] = S4(""), [results, list] = S4([]), [failed, fail] = S4(false);
     const [subjects, filter] = S4([]);
     const [sounds, setSounds] = S4(false), [audioFailed, setAudioFailed] = S4(false);
@@ -1680,9 +1797,9 @@
     const soundToggle = /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "pose-sound", "aria-pressed": sounds, onClick: toggleSound }, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, sounds ? "\u{1F514}" : "\u{1F515}"), " ", t("Avvisi sonori", "Sound cues")), audioFailed && /* @__PURE__ */ React.createElement("small", { role: "alert" }, t("Audio non disponibile", "Audio unavailable")));
     const label = t("Modalit\xE0 Disegnatore", "Drawing mode");
     E4(() => {
-      if (!query.trim() || active) return;
+      if (!query.trim() || active2) return;
       let alive = true;
-      const timer = setTimeout(async () => {
+      const timer2 = setTimeout(async () => {
         try {
           const rows = await api2("list", { view: "videos", search: query.trim() });
           if (alive) list(rows.filter((r) => r.available === "1" && ["online", "scanning"].includes(r.status)));
@@ -1692,9 +1809,9 @@
       }, 200);
       return () => {
         alive = false;
-        clearTimeout(timer);
+        clearTimeout(timer2);
       };
-    }, [query, active]);
+    }, [query, active2]);
     function pick(video) {
       if (video) filter([]);
       select(video);
@@ -1702,7 +1819,7 @@
       list([]);
       fail(false);
     }
-    return /* @__PURE__ */ React.createElement(Modal, { label, close: watch ? () => setWatch(null) : close }, active ? /* @__PURE__ */ React.createElement(Session, { ...{ audio, soundToggle, subjects }, watch, setWatch, Player, source, mode, seconds: +duration, api: api2, t, close, back: () => start(false) }) : /* @__PURE__ */ React.createElement("div", { className: "drawing-setup" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, label), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Ogni posa mostra un fotogramma casuale. Il timer parte quando l\u2019immagine \xE8 pronta.", "Each pose shows a random frame. The timer starts when the image is ready.")), /* @__PURE__ */ React.createElement("div", { className: "practice-modes" }, [
+    return /* @__PURE__ */ React.createElement(Modal, { label, close: watch ? () => setWatch(null) : close }, active2 ? /* @__PURE__ */ React.createElement(Session, { ...{ audio, soundToggle, subjects }, watch, setWatch, Player, source, mode, seconds: +duration, api: api2, t, close, back: () => start(false) }) : /* @__PURE__ */ React.createElement("div", { className: "drawing-setup" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, label), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Ogni posa mostra un fotogramma casuale. Il timer parte quando l\u2019immagine \xE8 pronta.", "Each pose shows a random frame. The timer starts when the image is ready.")), /* @__PURE__ */ React.createElement("div", { className: "practice-modes" }, [
       ["free", t("Libera", "Free")],
       ["school", t("Scuola di disegno", "Drawing school")],
       ["memory", t("Memoria", "Memory")]
@@ -1767,7 +1884,7 @@
     E5(() => {
       const video = preview.current;
       if (!video || target === null) return;
-      const timer = setTimeout(() => {
+      const timer2 = setTimeout(() => {
         if (!video.src) video.src = src;
         if (video.readyState >= 2 && !video.seeking && Math.abs(video.currentTime - target) < 0.01) {
           show(true);
@@ -1775,7 +1892,7 @@
         }
         if (video.readyState >= 1) video.currentTime = target;
       }, 65);
-      return () => clearTimeout(timer);
+      return () => clearTimeout(timer2);
     }, [target, src]);
     E5(() => {
       const video = preview.current;
@@ -1992,11 +2109,11 @@
     }
     E5(() => {
       if (privacy || q.view !== "home" || state?.busy) return;
-      let alive = true, timer;
+      let alive = true, timer2;
       async function loadDaily() {
         const midnight = /* @__PURE__ */ new Date();
         midnight.setHours(24, 0, 0, 0);
-        timer = setTimeout(loadDaily, midnight.getTime() - Date.now() + 100);
+        timer2 = setTimeout(loadDaily, midnight.getTime() - Date.now() + 100);
         try {
           const pick = await api("daily");
           if (alive) setDaily(pick);
@@ -2007,7 +2124,7 @@
       loadDaily();
       return () => {
         alive = false;
-        clearTimeout(timer);
+        clearTimeout(timer2);
       };
     }, [q.view, privacy, rev, state?.busy]);
     E5(() => {
@@ -2064,13 +2181,13 @@
       localStorage.lang = lang ? "en" : "it";
     }, [lang]);
     E5(() => {
-      let alive = true, timer;
+      let alive = true, timer2;
       async function sync() {
         try {
           const s = await api("state");
           if (!alive) return;
           set(s);
-          if (s.busy) timer = setTimeout(sync, 1e3);
+          if (s.busy) timer2 = setTimeout(sync, 1e3);
         } catch (e) {
           if (alive) fail(e);
         }
@@ -2078,7 +2195,7 @@
       sync();
       return () => {
         alive = false;
-        clearTimeout(timer);
+        clearTimeout(timer2);
       };
     }, [rev]);
     E5(() => {
@@ -2128,7 +2245,7 @@
           }
         }
       }
-    ) : /* @__PURE__ */ React.createElement("div", { className: "grid" }, rows.slice(0, v === "home" ? 8 : 36).map((r, i) => v === "tags" || v === "subjects" ? /* @__PURE__ */ React.createElement("button", { key: i, className: "group", onClick: () => go("videos", v === "tags" ? { tag: r.name } : { subject: r.name, library: r.library }) }, v === "subjects" ? /* @__PURE__ */ React.createElement(SubjectCover, { key: r.cover, id: r.cover }) : /* @__PURE__ */ React.createElement(I, { n: v }), /* @__PURE__ */ React.createElement("b", null, r.name), " ", r.total, /* @__PURE__ */ React.createElement("small", null, r.path)) : /* @__PURE__ */ React.createElement("section", { className: "card", key: r.id }, /* @__PURE__ */ React.createElement("button", { className: "card-play", disabled: !canPlay(r), "aria-label": t("Riproduci ", "Play ") + r.name, title: r.name, onClick: () => openStudio(r) }, /* @__PURE__ */ React.createElement("span", { className: "cover c" + +r.id % 4 }, /* @__PURE__ */ React.createElement(I, { n: "videos" }), /* @__PURE__ */ React.createElement("small", null, canPlay(r) ? r.name.split(".").pop() : "OFFLINE", " \xB7 ", size(r.bytes))), /* @__PURE__ */ React.createElement("span", { className: "card-title" }, r.name)), /* @__PURE__ */ React.createElement("p", null, r.subject || t("Senza soggetto", "Unassigned")), /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !canPlay(r), onClick: () => openStudio(r, true) }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")), /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !canPlay(r), onClick: () => poses(r) }, "\u270E ", t("Disegnatore", "Drawing mode")), /* @__PURE__ */ React.createElement("div", { className: "actions" }, [1, -1].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, className: +r.rating === n ? "on" : "", title: names[n === 1 ? "likes" : "dislikes"][lang], onClick: () => act("rate", { id: r.id, rating: +r.rating === n ? 0 : n }) }, /* @__PURE__ */ React.createElement(I, { n: n === 1 ? "likes" : "dislikes" }))), /* @__PURE__ */ React.createElement("button", { title: "Tag", onClick: () => {
+    ) : /* @__PURE__ */ React.createElement("div", { className: "grid" }, rows.slice(0, v === "home" ? 8 : 36).map((r, i) => v === "tags" || v === "subjects" ? /* @__PURE__ */ React.createElement("button", { key: i, className: "group", onClick: () => go("videos", v === "tags" ? { tag: r.name } : { subject: r.name, library: r.library }) }, v === "subjects" ? /* @__PURE__ */ React.createElement(SubjectCover, { key: r.cover, id: r.cover }) : /* @__PURE__ */ React.createElement(I, { n: v }), /* @__PURE__ */ React.createElement("b", null, r.name), " ", r.total, /* @__PURE__ */ React.createElement("small", null, r.path)) : /* @__PURE__ */ React.createElement("section", { className: "card", key: [r.library, r.id, r.mtime].join("/") }, /* @__PURE__ */ React.createElement("button", { className: "card-play", disabled: !canPlay(r), "aria-label": t("Riproduci ", "Play ") + r.name, title: r.name, onClick: () => openStudio(r) }, /* @__PURE__ */ React.createElement("span", { className: "cover c" + +r.id % 4 }, /* @__PURE__ */ React.createElement(I, { n: "videos" }), canPlay(r) && /* @__PURE__ */ React.createElement(CardPreview, { cacheKey: [r.library, r.id, r.mtime].join("/"), id: r.id, paused: !!studio || !!drawing }), /* @__PURE__ */ React.createElement("small", null, canPlay(r) ? r.name.split(".").pop() : "OFFLINE", " \xB7 ", size(r.bytes))), /* @__PURE__ */ React.createElement("span", { className: "card-title" }, r.name)), /* @__PURE__ */ React.createElement("p", null, r.subject || t("Senza soggetto", "Unassigned")), /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !canPlay(r), onClick: () => openStudio(r, true) }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")), /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !canPlay(r), onClick: () => poses(r) }, "\u270E ", t("Disegnatore", "Drawing mode")), /* @__PURE__ */ React.createElement("div", { className: "actions" }, [1, -1].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, className: +r.rating === n ? "on" : "", title: names[n === 1 ? "likes" : "dislikes"][lang], onClick: () => act("rate", { id: r.id, rating: +r.rating === n ? 0 : n }) }, /* @__PURE__ */ React.createElement(I, { n: n === 1 ? "likes" : "dislikes" }))), /* @__PURE__ */ React.createElement("button", { title: "Tag", onClick: () => {
       const s = prompt(t("Tag manuali separati da virgole", "Comma-separated manual tags"), r.manual);
       if (s !== null) act("tags", { id: r.id, tags: s.split(",") });
     } }, /* @__PURE__ */ React.createElement(I, { n: "tags" }), " +")), [r.manual, r.auto].map((s, k) => s && s.split(",").map((tag) => /* @__PURE__ */ React.createElement("button", { className: "tag t" + k, key: k + tag, onClick: () => go("videos", { tag }) }, k ? "#" : "+", tag)))))), v !== "home" && (q.page > 0 || rows.length > 36) && /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("button", { disabled: !q.page, onClick: () => update({ page: q.page - 1 }) }, "\u2190"), q.page + 1, /* @__PURE__ */ React.createElement("button", { disabled: rows.length <= 36, onClick: () => update({ page: q.page + 1 }) }, "\u2192")))))));

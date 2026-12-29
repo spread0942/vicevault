@@ -1,3 +1,4 @@
+import {CardPreview} from './cardPreview'
 import {Discover,History,HistorySettings,usePlayback} from './discover'
 import {VideoWall} from './wall'
 import {Roulette} from './rotation'
@@ -291,9 +292,9 @@ function App(){
        else refresh()
      }catch(e){fail(e)}
    }}/>:<div className="grid">{rows.slice(0,v==='home'?8:36).map((r:Item,i:number)=>v==='tags'||v==='subjects'?<button key={i} className="group" onClick={()=>go('videos',v==='tags'?{tag:r.name}:{subject:r.name,library:r.library})}>{v==='subjects'?<SubjectCover key={r.cover} id={r.cover}/>:<I n={v}/>}<b>{r.name}</b> {r.total}<small>{r.path}</small></button>:
- <section className="card" key={r.id}>
+ <section className="card" key={[r.library,r.id,r.mtime].join("/")}>
  <button className="card-play" disabled={!canPlay(r)} aria-label={t('Riproduci ','Play ')+r.name} title={r.name} onClick={()=>openStudio(r)}>
-   <span className={'cover c'+(+r.id%4)}><I n="videos"/><small>{canPlay(r)?r.name.split('.').pop():'OFFLINE'} · {size(r.bytes)}</small></span>
+   <span className={'cover c'+(+r.id%4)}><I n="videos"/>{canPlay(r)&&<CardPreview cacheKey={[r.library,r.id,r.mtime].join("/")} id={r.id} paused={!!studio||!!drawing}/>}<small>{canPlay(r)?r.name.split('.').pop():'OFFLINE'} · {size(r.bytes)}</small></span>
    <span className="card-title">{r.name}</span>
  </button>
  <p>{r.subject||t('Senza soggetto','Unassigned')}</p>

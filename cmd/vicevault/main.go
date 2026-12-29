@@ -258,7 +258,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if order == "" {
 			order = "v.id DESC"
 		}
-		sql := `SELECT v.id,v.name,v.subject,v.bytes,v.rating,v.library,v.available,l.status,
+		sql := `SELECT v.id,v.name,v.subject,v.bytes,v.mtime,v.rating,v.library,v.available,l.status,
  (SELECT group_concat(tag) FROM tags WHERE video=v.id AND manual=1) manual,
  (SELECT group_concat(tag) FROM visible_tags WHERE video=v.id AND manual=0) auto FROM videos v JOIN libraries l ON l.id=v.library` + where + " ORDER BY " + order + ",v.id DESC"
 		if p.View == "moments" {
