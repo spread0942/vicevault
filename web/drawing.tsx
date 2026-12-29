@@ -1,5 +1,6 @@
 import {LocalPicker,LocalPlayer} from './localPicker'
 import {isPhoto,poseMedia} from './localMedia'
+import {Preview} from './preview'
 import {poseAudio,warningFor} from './cues'
 import {PoseSubjects} from './poseSubjects'
 import {zoomControls} from './zoom'
@@ -83,7 +84,7 @@ function PoseGrid({player,layout,opacity}){
  </svg>
 }
 
-function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,close,audio,soundToggle}){
+function Session({watch,setWatch,Player,sources,approved,mode,seconds,api,t,back,close,audio,soundToggle}){
  const warning=R(warningFor(0))
  const front=R(null),backBuffer=R(null),queue=R(undefined)
  const [stage,setStage]=S(()=>firstStage(mode,0,seconds))
@@ -123,7 +124,7 @@ function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,
  }
  E(()=>{
    queue.current=poseQueue([front.current,backBuffer.current],
-     id=>source?.choices?source.choices(id):source?[source]:api('poses',{id,subjects:subjects.map(row=>row.id)}),
+     sources,
      (slot,current)=>{
        setMissed(false)
        const time=(slot===0?front:backBuffer).current.currentTime
@@ -140,7 +141,7 @@ function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,
          }
          setPhase('paused')
        }else setPhase(state)
-     },mode==='school'?school.length:Infinity)
+     },mode==='school'?school.length:Infinity,approved)
    next()
    return()=>queue.current.close()
  },[])
@@ -306,7 +307,8 @@ function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,
 
 export function Drawing({Player,initial,close,api,t}){
  const [watch,setWatch]=S(null),[mode,choose]=S('free')
- const [source,select]=S(initial),[duration,setDuration]=S('60'),[active,start]=S(false)
+ const [source,select]=S(initial),[duration,setDuration]=S('60')
+ const [active,start]=S(false),[approved,accept]=S(null)
  const [query,search]=S(''),[results,list]=S([]),[failed,fail]=S(false)
  const [subjects,filter]=S([])
  const [sounds,setSounds]=S(false),[audioFailed,setAudioFailed]=S(false)
@@ -336,10 +338,14 @@ export function Drawing({Player,initial,close,api,t}){
    },200)
    return()=>{alive=false;clearTimeout(timer)}
  },[query,active])
+ const sources=id=>source?.choices?source.choices(id):source?[source]:api('poses',{id,subjects:subjects.map(row=>row.id)})
+ function settings(){start(false);accept(null)}
  E(()=>()=>source?.choices&&source.close(),[source])
  function pick(video){if(video)filter([]);select(video);search('');list([]);fail(false)}
  return <Modal label={label} close={watch?()=>setWatch(null):close}>
-   {active?<Session {...{audio,soundToggle,subjects}} watch={watch} setWatch={setWatch} Player={Player} source={source} mode={mode} seconds={+duration} api={api} t={t} close={close} back={()=>start(false)}/>:
+   {active&&mode==='school'&&!approved?<Preview {...{sources,t,close}} back={settings} start={accept}/>:
+    active?<Session {...{audio,soundToggle,sources,approved}} watch={watch} setWatch={setWatch} Player={Player} mode={mode} seconds={+duration} api={api} t={t} close={close} back={settings}/>:
+
    <div className="drawing-setup">
      <div className="shot-row"><h3>{label}</h3><button onClick={close}>× {t('Chiudi','Close')}</button></div>
      <p>{t('Ogni posa mostra una foto o un fotogramma casuale. Il timer parte quando l’immagine è pronta.','Each pose shows a photo or a random frame. The timer starts when the image is ready.')}</p>
@@ -367,7 +373,7 @@ export function Drawing({Player,initial,close,api,t}){
        {results.map(r=><button key={r.id} onClick={()=>pick(r)}>{r.name} · {r.subject}</button>)}
        {failed?t('Ricerca non riuscita','Search failed'):!results.length&&t('Nessun video disponibile','No available videos')}
      </div>}</>)}
-     <button className="hot" disabled={mode==='free'&&(!Number.isInteger(+duration)||+duration<1||+duration>86400)} onClick={()=>start(true)}>{t('Inizia','Start')} →</button>
+     <button className="hot" disabled={mode==='free'&&(!Number.isInteger(+duration)||+duration<1||+duration>86400)} onClick={()=>start(true)}>{mode==='school'?t('Anteprima delle 18 pose','Preview 18 poses'):t('Inizia','Start')} →</button>
    </div>}
  </Modal>
 }

@@ -232,7 +232,18 @@ export async function seekShot(video:HTMLVideoElement,times:number[],signal:Abor
  return best
 }
 
-export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal,at?:number,pick?:(duration:number)=>number){
+export async function thumbnail(video:HTMLVideoElement,maxWidth=480,maxHeight=360){
+ const media=poseMedia(video)
+ const canvas=document.createElement('canvas')
+ const scale=Math.min(1,maxWidth/media.width,maxHeight/media.height)
+ canvas.width=Math.max(1,Math.round(media.width*scale))
+ canvas.height=Math.max(1,Math.round(media.height*scale))
+ canvas.getContext('2d')!.drawImage(media.frame,0,0,canvas.width,canvas.height)
+ return new Promise<Blob>((resolve,reject)=>canvas.toBlob(
+   blob=>blob?resolve(blob):reject(new Error('JPEG')), 'image/jpeg',.82))
+}
+
+export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal,at?:number,pick?:(duration:number,source:any)=>number){
  for(const source of sources){
    signal.throwIfAborted()
    try{
@@ -247,7 +258,7 @@ export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal
        await ready
      }
      if(!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth)continue
-     const time=at??pick?.(video.duration)??Math.random()*Math.max(0,video.duration-.05)
+     const time=at??pick?.(video.duration,source)??Math.random()*Math.max(0,video.duration-.05)
      if(time<0||time>=video.duration)continue
      if(time!==video.currentTime){
        video.currentTime=time
@@ -262,7 +273,7 @@ export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal
 
 
 // Exactly one pending pose. Only the inactive video may be loaded or seeked.
-export function poseQueue(videos:HTMLVideoElement[],sources,show,status,maxPoses=Infinity){
+export function poseQueue(videos:HTMLVideoElement[],sources,show,status,maxPoses=Infinity,approved=null){
  let presented=0,active=-1,previous='',pending=null,waiting=false,closed=false
  function prepare(){
    const slot=active===0?1:0
@@ -271,9 +282,10 @@ export function poseQueue(videos:HTMLVideoElement[],sources,show,status,maxPoses
    pending=task
    async function load(){
      try{
-       const choices=await sources(previous)
+       const fixed=approved?.[presented]
+       const choices=approved?[fixed]:await sources(previous)
        controller.signal.throwIfAborted()
-       task.result=await loadPose(videos[slot],choices,controller.signal)
+       task.result=await loadPose(videos[slot],choices,controller.signal,fixed?.time)
      }catch{
        if(controller.signal.aborted)return
        task.failed=true

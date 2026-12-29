@@ -59,14 +59,14 @@
     if (parts.length > 3 || parts.some((s, i) => !/^\d+$/.test(s) || i > 0 && +s >= 60)) return NaN;
     return parts.reduce((total, x) => total * 60 + Number(x), 0);
   }
-  function plan(mode, duration, from, to, count, step, manual) {
-    if (!Number.isFinite(duration) || duration <= 0) return [];
+  function plan(mode, duration2, from, to, count, step, manual) {
+    if (!Number.isFinite(duration2) || duration2 <= 0) return [];
     if (mode === "manual") {
       const times = manual.split(/[,;\n]/).map(seconds);
-      return times.length <= limit && times.every((x) => x >= 0 && x < duration) ? times : [];
+      return times.length <= limit && times.every((x) => x >= 0 && x < duration2) ? times : [];
     }
-    const a = seconds(from), b = to.trim() ? seconds(to) : duration;
-    if (!(a >= 0 && a < b && b <= duration)) return [];
+    const a = seconds(from), b = to.trim() ? seconds(to) : duration2;
+    if (!(a >= 0 && a < b && b <= duration2)) return [];
     if (mode === "interval") {
       if (!Number.isInteger(step) || step < 1) return [];
       count = Math.ceil((b - a) / step);
@@ -228,13 +228,13 @@
   function candidates(time, start, end) {
     return [time, ...[time - 0.15, time + 0.15].filter((t) => t >= start && t < end)];
   }
-  function burstTimes(center2, duration) {
-    if (!Number.isFinite(center2) || !Number.isFinite(duration) || duration <= 0 || center2 < 0 || center2 > duration) return [];
-    const at = center2 === duration ? Math.max(0, duration - 1e-3) : center2;
+  function burstTimes(center2, duration2) {
+    if (!Number.isFinite(center2) || !Number.isFinite(duration2) || duration2 <= 0 || center2 < 0 || center2 > duration2) return [];
+    const at = center2 === duration2 ? Math.max(0, duration2 - 1e-3) : center2;
     const times = [];
     for (let offset = -5; offset <= 5; offset++) {
       const time = at + offset / 10;
-      if (time >= 0 && time < duration) times.push(time);
+      if (time >= 0 && time < duration2) times.push(time);
     }
     return times;
   }
@@ -280,6 +280,19 @@
     await seek(best);
     return best;
   }
+  async function thumbnail(video, maxWidth = 480, maxHeight = 360) {
+    const media = poseMedia(video);
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, maxWidth / media.width, maxHeight / media.height);
+    canvas.width = Math.max(1, Math.round(media.width * scale));
+    canvas.height = Math.max(1, Math.round(media.height * scale));
+    canvas.getContext("2d").drawImage(media.frame, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve, reject) => canvas.toBlob(
+      (blob) => blob ? resolve(blob) : reject(new Error("JPEG")),
+      "image/jpeg",
+      0.82
+    ));
+  }
   async function loadPose(video, sources, signal, at, pick) {
     for (const source of sources) {
       signal.throwIfAborted();
@@ -295,7 +308,7 @@
           await ready;
         }
         if (!Number.isFinite(video.duration) || video.duration <= 0 || !video.videoWidth) continue;
-        const time = at ?? pick?.(video.duration) ?? Math.random() * Math.max(0, video.duration - 0.05);
+        const time = at ?? pick?.(video.duration, source) ?? Math.random() * Math.max(0, video.duration - 0.05);
         if (time < 0 || time >= video.duration) continue;
         if (time !== video.currentTime) {
           video.currentTime = time;
@@ -309,7 +322,7 @@
     }
     throw new Error("No playable video");
   }
-  function poseQueue(videos, sources, show, status, maxPoses = Infinity) {
+  function poseQueue(videos, sources, show, status, maxPoses = Infinity, approved = null) {
     let presented = 0, active2 = -1, previous = "", pending = null, waiting2 = false, closed = false;
     function prepare() {
       const slot = active2 === 0 ? 1 : 0;
@@ -318,9 +331,10 @@
       pending = task;
       async function load() {
         try {
-          const choices = await sources(previous);
+          const fixed = approved?.[presented];
+          const choices = approved ? [fixed] : await sources(previous);
           controller.signal.throwIfAborted();
-          task.result = await loadPose(videos[slot], choices, controller.signal);
+          task.result = await loadPose(videos[slot], choices, controller.signal, fixed?.time);
         } catch {
           if (controller.signal.aborted) return;
           task.failed = true;
@@ -583,11 +597,11 @@
     }
     function write(final) {
       if (!dirty || video.seeking || !Number.isFinite(video.duration) || video.duration <= 0) return;
-      const duration = Math.round(video.duration * 1e3);
-      if (!duration) return;
-      const ms = video.ended ? duration : Math.min(duration, Math.max(0, Math.round(video.currentTime * 1e3)));
+      const duration2 = Math.round(video.duration * 1e3);
+      if (!duration2) return;
+      const ms = video.ended ? duration2 : Math.min(duration2, Math.max(0, Math.round(video.currentTime * 1e3)));
       dirty = false;
-      save({ ms, duration }, final);
+      save({ ms, duration: duration2 }, final);
     }
     function update() {
       if (!playing || video.seeking) return;
@@ -913,8 +927,8 @@
   }
 
   // roulette.ts
-  function randomStart(duration, seconds2) {
-    return Math.random() * (duration > seconds2 ? duration - seconds2 : duration / 2);
+  function randomStart(duration2, seconds2) {
+    return Math.random() * (duration2 > seconds2 ? duration2 - seconds2 : duration2 / 2);
   }
   function roulette(video, sources, seconds2, update) {
     let active2 = null, clip = null, held = false, closed = false, ready = false;
@@ -1112,18 +1126,6 @@
   }
 
   // explore.tsx
-  async function thumbnail(video) {
-    const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 480 / video.videoWidth, 360 / video.videoHeight);
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-    return new Promise((resolve, reject) => canvas.toBlob(
-      (blob) => blob ? resolve(blob) : reject(new Error("JPEG")),
-      "image/jpeg",
-      0.82
-    ));
-  }
   function Explore({ api: api2, open, t, timestamp: timestamp2, paused, manage }) {
     const [round, shuffle] = React.useState(0);
     return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "line" }, /* @__PURE__ */ React.createElement("span", null, t("Scegli un fotogramma per iniziare da l\xEC.", "Choose a frame to start there.")), /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: () => shuffle((n) => n + 1) }, "\u21BB ", t("Rimescola", "Shuffle"))), /* @__PURE__ */ React.createElement(Gallery, { key: round, ...{ api: api2, open, t, timestamp: timestamp2, paused, manage } }));
@@ -1178,12 +1180,12 @@
   }
 
   // sequence.ts
-  function sequenceTimes(start, duration, step, count) {
-    if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration) || start >= duration || !Number.isFinite(step) || step < 0.01 || !Number.isInteger(count) || count < 1 || count > limit) return [];
+  function sequenceTimes(start, duration2, step, count) {
+    if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration2) || start >= duration2 || !Number.isFinite(step) || step < 0.01 || !Number.isInteger(count) || count < 1 || count > limit) return [];
     const times = [];
     for (let i = 0; i < count; i++) {
       const time = start + i * step;
-      if (time >= duration) break;
+      if (time >= duration2) break;
       times.push(time);
     }
     return times;
@@ -1222,7 +1224,7 @@
     const ms = Math.round(frame.time * 1e3);
     return stamp(ms / 1e3) + "." + String(ms % 1e3).padStart(3, "0");
   }
-  function Shots({ player, src, duration, t, close, initialBurst, burstButton, sequence = false }) {
+  function Shots({ player, src, duration: duration2, t, close, initialBurst, burstButton, sequence = false }) {
     const [sharp, preferSharp] = S3(true);
     const [mode, choose] = S3(sequence ? "sequence" : "random"), [count, quantity] = S3("12"), [step, interval] = S3(sequence ? "10" : "30");
     const [from, start] = S3("00:00:00"), [to, end] = S3(""), [manual, times] = S3("");
@@ -1266,7 +1268,7 @@
       const batch = [];
       const sequential = !burst && !now && mode === "sequence";
       if (sequential) player.current.pause();
-      const schedule2 = sequential ? sequenceTimes(player.current.currentTime, duration, +step, +count) : burst ? burstTimes(center2, duration) : now ? [player.current.currentTime] : plan(mode, duration, from, to, +count, +step, manual);
+      const schedule2 = sequential ? sequenceTimes(player.current.currentTime, duration2, +step, +count) : burst ? burstTimes(center2, duration2) : now ? [player.current.currentTime] : plan(mode, duration2, from, to, +count, +step, manual);
       warn("");
       if (burst && frames.length + schedule2.length > limit) {
         warn(t("Spazio insufficiente per la raffica. Elimina qualche scatto prima di riprovare.", "Not enough room for a burst. Remove some shots and try again."));
@@ -1298,7 +1300,7 @@
           await ready;
         }
         const measure = burst ? measureDetail(video) : null;
-        const a = seconds(from), b = to.trim() ? seconds(to) : duration;
+        const a = seconds(from), b = to.trim() ? seconds(to) : duration2;
         for (const [i, requested] of schedule2.entries()) {
           signal.throwIfAborted();
           const low = a + i * (b - a) / schedule2.length;
@@ -1362,7 +1364,7 @@
     const move = (n) => open((i) => (i + n + frames.length) % frames.length);
     const mark = (frame) => set((list) => list.map((f) => f === frame ? { ...f, selected: !f.selected } : f));
     const select = (frame) => /* @__PURE__ */ React.createElement("button", { "aria-pressed": frame.selected, onClick: () => mark(frame) }, frame.selected ? "\u2713 " : "", frame.selected ? t("Selezionato", "Selected") : t("Seleziona", "Select"));
-    return /* @__PURE__ */ React.createElement("section", { className: "shots" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, t("Modalit\xE0 Scatti", "Frame capture")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Galleria temporanea. Chiudendo la modalit\xE0 o cambiando video perderai gli scatti non scaricati.", "Temporary gallery. Closing this mode or changing video clears unsaved shots.")), /* @__PURE__ */ React.createElement("div", { className: "shot-row burst-tools" }, /* @__PURE__ */ React.createElement("button", { ref: burstButton, "aria-keyshortcuts": "F", className: "capture", disabled: busy || !duration, onClick: photograph }, "\u25A3 ", t("Fotografo", "Photographer"), " ", /* @__PURE__ */ React.createElement("kbd", null, "F")), /* @__PURE__ */ React.createElement("span", null, t("Raffica di 1 secondo. I 3 scatti pi\xF9 nitidi sono preselezionati.", "One-second burst. The 3 sharpest shots are preselected."))), mode === "sequence" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", null, t("Sposta il video sul primo fotogramma e premi Genera scatti. La sequenza si ferma alla fine del video.", "Seek to the first frame and press Generate shots. The sequence stops at the end of the video.")), /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [0.1, 0.25, 0.5, 1, 5, 10].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, disabled: busy, "aria-pressed": +step === n, onClick: () => interval(String(n)) }, n, " s")))), /* @__PURE__ */ React.createElement("fieldset", { disabled: busy }, /* @__PURE__ */ React.createElement("label", null, t("Modalit\xE0", "Mode"), /* @__PURE__ */ React.createElement("select", { value: mode, onChange: (e) => choose(e.target.value) }, sequence && /* @__PURE__ */ React.createElement("option", { value: "sequence" }, t("Sequenza dal punto attuale", "Sequence from playhead")), /* @__PURE__ */ React.createElement("option", { value: "random" }, t("Casuale", "Random")), /* @__PURE__ */ React.createElement("option", { value: "interval" }, t("Intervallo", "Interval")), /* @__PURE__ */ React.createElement("option", { value: "manual" }, t("Manuale", "Manual")))), (mode === "random" || mode === "sequence") && /* @__PURE__ */ React.createElement("label", null, t("Numero foto", "Count"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: limit, value: count, onChange: (e) => quantity(e.target.value) })), (mode === "interval" || mode === "sequence") && /* @__PURE__ */ React.createElement("label", null, t("Ogni (secondi)", "Every (seconds)"), /* @__PURE__ */ React.createElement("input", { type: "number", min: mode === "sequence" ? 0.01 : 1, step: mode === "sequence" ? "any" : 1, value: step, onChange: (e) => interval(e.target.value) })), mode === "sequence" ? null : mode === "manual" ? /* @__PURE__ */ React.createElement("label", { className: "shot-times" }, t("Minutaggi separati da virgole", "Comma-separated timestamps"), /* @__PURE__ */ React.createElement("input", { value: manual, placeholder: "00:05, 01:25, 01:10:30", onChange: (e) => times(e.target.value) })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Da", "From"), /* @__PURE__ */ React.createElement("input", { value: from, placeholder: "00:00:00", onChange: (e) => start(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, t("A", "To"), /* @__PURE__ */ React.createElement("input", { value: to, placeholder: stamp(duration), onChange: (e) => end(e.target.value) })))), mode === "random" && /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [12, 24, 48, 96].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, disabled: busy, "aria-pressed": +count === n, onClick: () => quantity(String(n)) }, n)), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: sharp, disabled: busy, onChange: (e) => preferSharp(e.target.checked) }), t("Preferisci fotogrammi nitidi (pi\xF9 lento)", "Prefer sharper frames (slower)"))), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, progress ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { value: progress.done, max: progress.total }), /* @__PURE__ */ React.createElement("span", { role: "status" }, progress.done, " / ", progress.total), /* @__PURE__ */ React.createElement("button", { onClick: () => job.current?.abort() }, t("Interrompi", "Stop"))) : /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: saving || !duration, onClick: () => generate() }, frames.length ? t("Rigenera e sostituisci", "Regenerate and replace") : t("Genera scatti", "Generate shots")), /* @__PURE__ */ React.createElement("button", { disabled: busy || !duration, onClick: () => generate(true) }, "+ ", t("Scatta ora", "Capture now"))), error && /* @__PURE__ */ React.createElement("p", { role: "alert" }, error), !!frames.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, frames.length, " ", t("scatti", "shots")), /* @__PURE__ */ React.createElement("button", { onClick: () => set((list) => list.map((f) => ({ ...f, selected: selected.length !== frames.length }))) }, selected.length === frames.length ? t("Deseleziona tutti", "Clear selection") : t("Seleziona tutti", "Select all")), /* @__PURE__ */ React.createElement("button", { disabled: busy || !selected.length, onClick: download }, "\u2193 ", t("Scarica", "Download"), " (", selected.length, ")")), /* @__PURE__ */ React.createElement("div", { className: "shot-grid" }, frames.map((f, i) => /* @__PURE__ */ React.createElement("div", { key: f.url }, /* @__PURE__ */ React.createElement("button", { className: "shot-image", disabled: !!progress && (progress.done === 0 || progress.burst), onClick: () => open(i) }, /* @__PURE__ */ React.createElement("img", { loading: "lazy", src: f.url, alt: shotTime(f) }), f.rank > 0 && /* @__PURE__ */ React.createElement("span", { className: "burst-pick" }, "\u2605 ", t("Nitidezza", "Sharpness"), " #", f.rank)), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => jump(f) }, "\u25B6 ", shotTime(f)), select(f), /* @__PURE__ */ React.createElement("button", { "aria-label": t("Elimina", "Delete"), onClick: () => remove(f) }, "\xD7")))))), current && /* @__PURE__ */ React.createElement(Modal, { label: shotTime(current), close: () => open(-1), keys: (e) => {
+    return /* @__PURE__ */ React.createElement("section", { className: "shots" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, t("Modalit\xE0 Scatti", "Frame capture")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Galleria temporanea. Chiudendo la modalit\xE0 o cambiando video perderai gli scatti non scaricati.", "Temporary gallery. Closing this mode or changing video clears unsaved shots.")), /* @__PURE__ */ React.createElement("div", { className: "shot-row burst-tools" }, /* @__PURE__ */ React.createElement("button", { ref: burstButton, "aria-keyshortcuts": "F", className: "capture", disabled: busy || !duration2, onClick: photograph }, "\u25A3 ", t("Fotografo", "Photographer"), " ", /* @__PURE__ */ React.createElement("kbd", null, "F")), /* @__PURE__ */ React.createElement("span", null, t("Raffica di 1 secondo. I 3 scatti pi\xF9 nitidi sono preselezionati.", "One-second burst. The 3 sharpest shots are preselected."))), mode === "sequence" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", null, t("Sposta il video sul primo fotogramma e premi Genera scatti. La sequenza si ferma alla fine del video.", "Seek to the first frame and press Generate shots. The sequence stops at the end of the video.")), /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [0.1, 0.25, 0.5, 1, 5, 10].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, disabled: busy, "aria-pressed": +step === n, onClick: () => interval(String(n)) }, n, " s")))), /* @__PURE__ */ React.createElement("fieldset", { disabled: busy }, /* @__PURE__ */ React.createElement("label", null, t("Modalit\xE0", "Mode"), /* @__PURE__ */ React.createElement("select", { value: mode, onChange: (e) => choose(e.target.value) }, sequence && /* @__PURE__ */ React.createElement("option", { value: "sequence" }, t("Sequenza dal punto attuale", "Sequence from playhead")), /* @__PURE__ */ React.createElement("option", { value: "random" }, t("Casuale", "Random")), /* @__PURE__ */ React.createElement("option", { value: "interval" }, t("Intervallo", "Interval")), /* @__PURE__ */ React.createElement("option", { value: "manual" }, t("Manuale", "Manual")))), (mode === "random" || mode === "sequence") && /* @__PURE__ */ React.createElement("label", null, t("Numero foto", "Count"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: limit, value: count, onChange: (e) => quantity(e.target.value) })), (mode === "interval" || mode === "sequence") && /* @__PURE__ */ React.createElement("label", null, t("Ogni (secondi)", "Every (seconds)"), /* @__PURE__ */ React.createElement("input", { type: "number", min: mode === "sequence" ? 0.01 : 1, step: mode === "sequence" ? "any" : 1, value: step, onChange: (e) => interval(e.target.value) })), mode === "sequence" ? null : mode === "manual" ? /* @__PURE__ */ React.createElement("label", { className: "shot-times" }, t("Minutaggi separati da virgole", "Comma-separated timestamps"), /* @__PURE__ */ React.createElement("input", { value: manual, placeholder: "00:05, 01:25, 01:10:30", onChange: (e) => times(e.target.value) })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Da", "From"), /* @__PURE__ */ React.createElement("input", { value: from, placeholder: "00:00:00", onChange: (e) => start(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, t("A", "To"), /* @__PURE__ */ React.createElement("input", { value: to, placeholder: stamp(duration2), onChange: (e) => end(e.target.value) })))), mode === "random" && /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [12, 24, 48, 96].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, disabled: busy, "aria-pressed": +count === n, onClick: () => quantity(String(n)) }, n)), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: sharp, disabled: busy, onChange: (e) => preferSharp(e.target.checked) }), t("Preferisci fotogrammi nitidi (pi\xF9 lento)", "Prefer sharper frames (slower)"))), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, progress ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { value: progress.done, max: progress.total }), /* @__PURE__ */ React.createElement("span", { role: "status" }, progress.done, " / ", progress.total), /* @__PURE__ */ React.createElement("button", { onClick: () => job.current?.abort() }, t("Interrompi", "Stop"))) : /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: saving || !duration2, onClick: () => generate() }, frames.length ? t("Rigenera e sostituisci", "Regenerate and replace") : t("Genera scatti", "Generate shots")), /* @__PURE__ */ React.createElement("button", { disabled: busy || !duration2, onClick: () => generate(true) }, "+ ", t("Scatta ora", "Capture now"))), error && /* @__PURE__ */ React.createElement("p", { role: "alert" }, error), !!frames.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, frames.length, " ", t("scatti", "shots")), /* @__PURE__ */ React.createElement("button", { onClick: () => set((list) => list.map((f) => ({ ...f, selected: selected.length !== frames.length }))) }, selected.length === frames.length ? t("Deseleziona tutti", "Clear selection") : t("Seleziona tutti", "Select all")), /* @__PURE__ */ React.createElement("button", { disabled: busy || !selected.length, onClick: download }, "\u2193 ", t("Scarica", "Download"), " (", selected.length, ")")), /* @__PURE__ */ React.createElement("div", { className: "shot-grid" }, frames.map((f, i) => /* @__PURE__ */ React.createElement("div", { key: f.url }, /* @__PURE__ */ React.createElement("button", { className: "shot-image", disabled: !!progress && (progress.done === 0 || progress.burst), onClick: () => open(i) }, /* @__PURE__ */ React.createElement("img", { loading: "lazy", src: f.url, alt: shotTime(f) }), f.rank > 0 && /* @__PURE__ */ React.createElement("span", { className: "burst-pick" }, "\u2605 ", t("Nitidezza", "Sharpness"), " #", f.rank)), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => jump(f) }, "\u25B6 ", shotTime(f)), select(f), /* @__PURE__ */ React.createElement("button", { "aria-label": t("Elimina", "Delete"), onClick: () => remove(f) }, "\xD7")))))), current && /* @__PURE__ */ React.createElement(Modal, { label: shotTime(current), close: () => open(-1), keys: (e) => {
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
         move(e.key === "ArrowLeft" ? -1 : 1);
@@ -1397,7 +1399,7 @@
   }
   function LocalPlayer({ watch, t, direct = false }) {
     const player = React.useRef(null), burstButton = React.useRef(null);
-    const [duration, setDuration] = React.useState(0), [shots, open] = React.useState(direct);
+    const [duration2, setDuration] = React.useState(0), [shots, open] = React.useState(direct);
     const [failed, fail] = React.useState(false);
     return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
       "video",
@@ -1414,10 +1416,123 @@
           setDuration(e.currentTarget.duration);
         }
       }
-    ), failed ? /* @__PURE__ */ React.createElement("p", { role: "alert" }, t("Video non riproducibile nel browser.", "This browser cannot play the video.")) : shots ? /* @__PURE__ */ React.createElement(Shots, { sequence: true, ...{ player, burstButton, duration, t }, src: watch.id, initialBurst: void 0, close: () => open(false) }) : /* @__PURE__ */ React.createElement("button", { disabled: !duration, onClick: () => {
+    ), failed ? /* @__PURE__ */ React.createElement("p", { role: "alert" }, t("Video non riproducibile nel browser.", "This browser cannot play the video.")) : shots ? /* @__PURE__ */ React.createElement(Shots, { sequence: true, ...{ player, burstButton, duration: duration2, t }, src: watch.id, initialBurst: void 0, close: () => open(false) }) : /* @__PURE__ */ React.createElement("button", { disabled: !duration2, onClick: () => {
       player.current.pause();
       open(true);
     } }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")));
+  }
+
+  // practice.ts
+  var school = [...Array(10).fill(30), ...Array(5).fill(120), 300, 300, 600];
+  function firstStage(mode, index, seconds2) {
+    if (mode === "memory") return { kind: "observe", duration: 15 };
+    return { kind: "draw", duration: mode === "school" ? school[index] : seconds2 };
+  }
+  function followingStage(mode, index, kind) {
+    if (mode === "memory") {
+      if (kind === "observe") return { kind: "recall", duration: 60 };
+      if (kind === "recall") return { kind: "compare", duration: 0 };
+    }
+    if (mode === "school" && index === school.length - 1) return { kind: "done", duration: 0 };
+    return null;
+  }
+
+  // schoolPreview.ts
+  function previewTime(duration2, previous) {
+    const end = Math.max(0, duration2 - 0.05);
+    if (previous === void 0) return Math.random() * end;
+    const gap = Math.min(2, end / 4);
+    const left = Math.max(0, previous - gap), right = Math.min(end, previous + gap);
+    const t = Math.random() * (left + end - right);
+    return t < left ? t : right + (t - left);
+  }
+  function schoolPreview(video, sources, update, capture = thumbnail) {
+    const controller = new AbortController(), signal = controller.signal;
+    const slots = school.map(() => ({ pose: null, pending: true, failed: false }));
+    const waiting2 = school.map((_, i) => i);
+    let running = false;
+    function publish() {
+      update(slots.slice());
+    }
+    async function process() {
+      if (running || signal.aborted) return;
+      running = true;
+      while (waiting2.length && !signal.aborted) {
+        const index = waiting2.shift();
+        const old = slots[index].pose;
+        try {
+          const choices = await sources(old?.id || slots[index - 1]?.pose?.id || "");
+          signal.throwIfAborted();
+          const source = await loadPose(video, choices, signal, void 0, (duration2, candidate) => previewTime(duration2, candidate.id === old?.id ? old.time : void 0));
+          signal.throwIfAborted();
+          const time = video.currentTime;
+          const blob = await capture(video, 960, 960);
+          signal.throwIfAborted();
+          const pose = { id: source.id, name: source.name, time, url: URL.createObjectURL(blob) };
+          slots[index] = { pose, pending: false, failed: false };
+          if (old) URL.revokeObjectURL(old.url);
+        } catch {
+          if (signal.aborted) return;
+          slots[index] = { pose: old, pending: false, failed: true };
+        }
+        publish();
+      }
+      running = false;
+    }
+    function replace(index) {
+      if (signal.aborted || slots[index].pending) return;
+      slots[index] = { ...slots[index], pending: true, failed: false };
+      waiting2.unshift(index);
+      publish();
+      process();
+    }
+    function close() {
+      controller.abort();
+      video.removeAttribute("src");
+      video.load();
+      for (const { pose } of slots) if (pose) URL.revokeObjectURL(pose.url);
+    }
+    publish();
+    process();
+    return { replace, close };
+  }
+  function approvedPoses(slots) {
+    if (slots.length !== school.length || slots.some((s) => s.pending || !s.pose)) return null;
+    return slots.map(({ pose: { id, name, time } }) => ({ id, name, time }));
+  }
+
+  // preview.tsx
+  var duration = (i) => Math.floor(school[i] / 60) + ":" + String(school[i] % 60).padStart(2, "0");
+  function Preview({ sources, t, start, back, close }) {
+    const queue = React.useRef(null);
+    const [slots, update] = React.useState([]);
+    const [index, open] = React.useState(-1);
+    React.useEffect(() => {
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "auto";
+      queue.current = schoolPreview(video, sources, update);
+      return () => queue.current.close();
+    }, []);
+    const approved = approvedPoses(slots);
+    const ready = slots.filter((s) => s.pose && !s.pending).length;
+    const current = slots[index];
+    function replace(i) {
+      const slot = slots[i];
+      return /* @__PURE__ */ React.createElement("button", { disabled: slot.pending, onClick: () => queue.current.replace(i) }, slot.pending ? t("Carico\u2026", "Loading\u2026") : slot.failed ? t("\u21BB Riprova", "\u21BB Retry") : t("\u21BB Sostituisci", "\u21BB Replace"));
+    }
+    function move(step) {
+      if (slots[index + step]?.pose) open(index + step);
+    }
+    return /* @__PURE__ */ React.createElement("div", { className: "school-preview" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, t("Anteprima delle pose", "Pose preview")), /* @__PURE__ */ React.createElement("button", { onClick: back }, "\u2190 ", t("Impostazioni", "Settings")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Apri una foto per ingrandirla. Sostituisci solo quelle che non ti convincono. Il timer parte quando inizi la sessione.", "Open a photo to enlarge it. Replace any you dislike. The timer starts when you begin the session.")), /* @__PURE__ */ React.createElement("div", { className: "preview-list" }, slots.map(({ pose, pending, failed }, i) => /* @__PURE__ */ React.createElement("section", { key: i }, /* @__PURE__ */ React.createElement("button", { className: "preview-photo", disabled: !pose, title: pose?.name, onClick: () => open(i) }, pose ? /* @__PURE__ */ React.createElement("img", { src: pose.url, alt: pose.name }) : /* @__PURE__ */ React.createElement("span", null, pending ? t("Carico\u2026", "Loading\u2026") : t("Non disponibile", "Unavailable")), /* @__PURE__ */ React.createElement("b", null, i + 1, " \xB7 ", duration(i))), failed && pose && /* @__PURE__ */ React.createElement("small", null, t("Sostituzione non riuscita", "Replacement failed")), replace(i)))), /* @__PURE__ */ React.createElement("div", { className: "shot-row preview-start" }, /* @__PURE__ */ React.createElement("b", { role: "status" }, ready, " / ", school.length, " ", t("pose pronte", "poses ready"), " \xB7 35 min"), slots.some((s) => s.failed && !s.pose) && /* @__PURE__ */ React.createElement("button", { onClick: () => slots.forEach((s, i) => {
+      if (!s.pose && s.failed) queue.current.replace(i);
+    }) }, t("Riprova mancanti", "Retry missing")), /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: !approved, onClick: () => start(approved) }, t("Inizia sessione", "Start session"), " \u2192")), current?.pose && /* @__PURE__ */ React.createElement(Modal, { label: current.pose.name, close: () => open(-1), keys: (e) => {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        move(e.key === "ArrowLeft" ? -1 : 1);
+      }
+    } }, /* @__PURE__ */ React.createElement("img", { className: "shot-large", src: current.pose.url, alt: current.pose.name }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { disabled: !slots[index - 1]?.pose, onClick: () => move(-1), "aria-label": t("Precedente", "Previous") }, "\u2190"), /* @__PURE__ */ React.createElement("b", null, t("Posa", "Pose"), " ", index + 1, " \xB7 ", duration(index)), current.failed && /* @__PURE__ */ React.createElement("small", null, t("Foto originale mantenuta", "Original kept")), replace(index), /* @__PURE__ */ React.createElement("button", { onClick: () => slots[index + 1]?.pose ? move(1) : open(-1) }, t("Tieni", "Keep"), " \u2192"), /* @__PURE__ */ React.createElement("button", { onClick: () => open(-1) }, "\xD7 ", t("Griglia", "Grid")))));
   }
 
   // cues.ts
@@ -1666,21 +1781,6 @@
     }
   }
 
-  // practice.ts
-  var school = [...Array(10).fill(30), ...Array(5).fill(120), 300, 300, 600];
-  function firstStage(mode, index, seconds2) {
-    if (mode === "memory") return { kind: "observe", duration: 15 };
-    return { kind: "draw", duration: mode === "school" ? school[index] : seconds2 };
-  }
-  function followingStage(mode, index, kind) {
-    if (mode === "memory") {
-      if (kind === "observe") return { kind: "recall", duration: 60 };
-      if (kind === "recall") return { kind: "compare", duration: 0 };
-    }
-    if (mode === "school" && index === school.length - 1) return { kind: "done", duration: 0 };
-    return null;
-  }
-
   // drawing.tsx
   var { useState: S4, useEffect: E4, useRef: R3 } = React;
   var clock = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
@@ -1751,7 +1851,7 @@
     if (!path) return null;
     return /* @__PURE__ */ React.createElement("svg", { className: "pose-grid", "aria-hidden": "true", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "xMidYMid meet" }, /* @__PURE__ */ React.createElement("g", { fill: "none", opacity: opacity / 100 }, /* @__PURE__ */ React.createElement("path", { d: path, vectorEffect: "non-scaling-stroke", stroke: "black", strokeWidth: "2.5", strokeOpacity: ".65" }), /* @__PURE__ */ React.createElement("path", { d: path, vectorEffect: "non-scaling-stroke", stroke: "white", strokeWidth: "1.25" })));
   }
-  function Session({ watch, setWatch, Player, source, subjects, mode, seconds: seconds2, api: api2, t, back, close, audio, soundToggle }) {
+  function Session({ watch, setWatch, Player, sources, approved, mode, seconds: seconds2, api: api2, t, back, close, audio, soundToggle }) {
     const warning = R3(warningFor(0));
     const front = R3(null), backBuffer = R3(null), queue = R3(void 0);
     const [stage, setStage] = S4(() => firstStage(mode, 0, seconds2));
@@ -1792,7 +1892,7 @@
     E4(() => {
       queue.current = poseQueue(
         [front.current, backBuffer.current],
-        (id) => source?.choices ? source.choices(id) : source ? [source] : api2("poses", { id, subjects: subjects.map((row) => row.id) }),
+        sources,
         (slot2, current) => {
           setMissed(false);
           const time = (slot2 === 0 ? front : backBuffer).current.currentTime;
@@ -1811,7 +1911,8 @@
             setPhase("paused");
           } else setPhase(state);
         },
-        mode === "school" ? school.length : Infinity
+        mode === "school" ? school.length : Infinity,
+        approved
       );
       next();
       return () => queue.current.close();
@@ -1970,7 +2071,8 @@
   }
   function Drawing({ Player, initial: initial3, close, api: api2, t }) {
     const [watch, setWatch] = S4(null), [mode, choose] = S4("free");
-    const [source, select] = S4(initial3), [duration, setDuration] = S4("60"), [active2, start] = S4(false);
+    const [source, select] = S4(initial3), [duration2, setDuration] = S4("60");
+    const [active2, start] = S4(false), [approved, accept] = S4(null);
     const [query, search] = S4(""), [results, list] = S4([]), [failed, fail] = S4(false);
     const [subjects, filter] = S4([]);
     const [sounds, setSounds] = S4(false), [audioFailed, setAudioFailed] = S4(false);
@@ -2003,6 +2105,11 @@
         clearTimeout(timer2);
       };
     }, [query, active2]);
+    const sources = (id) => source?.choices ? source.choices(id) : source ? [source] : api2("poses", { id, subjects: subjects.map((row) => row.id) });
+    function settings() {
+      start(false);
+      accept(null);
+    }
     E4(() => () => source?.choices && source.close(), [source]);
     function pick(video) {
       if (video) filter([]);
@@ -2011,15 +2118,15 @@
       list([]);
       fail(false);
     }
-    return /* @__PURE__ */ React.createElement(Modal, { label, close: watch ? () => setWatch(null) : close }, active2 ? /* @__PURE__ */ React.createElement(Session, { ...{ audio, soundToggle, subjects }, watch, setWatch, Player, source, mode, seconds: +duration, api: api2, t, close, back: () => start(false) }) : /* @__PURE__ */ React.createElement("div", { className: "drawing-setup" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, label), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Ogni posa mostra una foto o un fotogramma casuale. Il timer parte quando l\u2019immagine \xE8 pronta.", "Each pose shows a photo or a random frame. The timer starts when the image is ready.")), /* @__PURE__ */ React.createElement("div", { className: "practice-modes" }, [
+    return /* @__PURE__ */ React.createElement(Modal, { label, close: watch ? () => setWatch(null) : close }, active2 && mode === "school" && !approved ? /* @__PURE__ */ React.createElement(Preview, { ...{ sources, t, close }, back: settings, start: accept }) : active2 ? /* @__PURE__ */ React.createElement(Session, { ...{ audio, soundToggle, sources, approved }, watch, setWatch, Player, mode, seconds: +duration2, api: api2, t, close, back: settings }) : /* @__PURE__ */ React.createElement("div", { className: "drawing-setup" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, label), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Ogni posa mostra una foto o un fotogramma casuale. Il timer parte quando l\u2019immagine \xE8 pronta.", "Each pose shows a photo or a random frame. The timer starts when the image is ready.")), /* @__PURE__ */ React.createElement("div", { className: "practice-modes" }, [
       ["free", t("Libera", "Free")],
       ["school", t("Scuola di disegno", "Drawing school")],
       ["memory", t("Memoria", "Memory")]
-    ].map(([key, title]) => /* @__PURE__ */ React.createElement("button", { key, "aria-pressed": mode === key, onClick: () => choose(key) }, title))), mode === "school" ? /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, t("18 pose in 35 minuti", "18 poses in 35 minutes")), /* @__PURE__ */ React.createElement("br", null), "10 \xD7 0:30 \xB7 5 \xD7 2:00 \xB7 2 \xD7 5:00 \xB7 1 \xD7 10:00") : mode === "memory" ? /* @__PURE__ */ React.createElement("p", null, t("Osserva per 15 secondi, poi disegna a memoria per 60 secondi. Confronta il disegno con la posa e passa alla successiva quando vuoi.", "Observe for 15 seconds, then draw from memory for 60 seconds. Compare with the original and continue when ready.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Secondi per posa", "Seconds per pose"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: "86400", step: "1", value: duration, onChange: (e) => setDuration(e.target.value) })), /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [15, 30, 60, 120, 300, 600].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, onClick: () => setDuration(String(n)), "aria-pressed": n === +duration }, clock(n))))), /* @__PURE__ */ React.createElement("div", { className: "shot-row sound-setting" }, soundToggle, /* @__PURE__ */ React.createElement("span", null, t("Un tono a 5 secondi dalla fine, due al cambio.", "One tone with 5 seconds left, two at the change."))), /* @__PURE__ */ React.createElement(LocalPicker, { ...{ pick, t, source } }), !source && /* @__PURE__ */ React.createElement(PoseSubjects, { api: api2, t, selected: subjects, change: filter }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, source ? source.name : t("Video casuale a ogni posa", "Random video for each pose")), source && /* @__PURE__ */ React.createElement("button", { onClick: () => pick(null) }, "\xD7 ", t("Usa video casuali", "Use random videos"))), !source?.choices && (subjects.length > 0 ? /* @__PURE__ */ React.createElement("p", null, t("Azzera il filtro per scegliere un singolo video.", "Clear the filter to choose a single video.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Usa sempre lo stesso video (facoltativo)", "Use one video throughout (optional)"), /* @__PURE__ */ React.createElement("input", { type: "search", value: query, placeholder: t("Cerca nel catalogo\u2026", "Search catalog\u2026"), onChange: (e) => {
+    ].map(([key, title]) => /* @__PURE__ */ React.createElement("button", { key, "aria-pressed": mode === key, onClick: () => choose(key) }, title))), mode === "school" ? /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, t("18 pose in 35 minuti", "18 poses in 35 minutes")), /* @__PURE__ */ React.createElement("br", null), "10 \xD7 0:30 \xB7 5 \xD7 2:00 \xB7 2 \xD7 5:00 \xB7 1 \xD7 10:00") : mode === "memory" ? /* @__PURE__ */ React.createElement("p", null, t("Osserva per 15 secondi, poi disegna a memoria per 60 secondi. Confronta il disegno con la posa e passa alla successiva quando vuoi.", "Observe for 15 seconds, then draw from memory for 60 seconds. Compare with the original and continue when ready.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Secondi per posa", "Seconds per pose"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: "86400", step: "1", value: duration2, onChange: (e) => setDuration(e.target.value) })), /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [15, 30, 60, 120, 300, 600].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, onClick: () => setDuration(String(n)), "aria-pressed": n === +duration2 }, clock(n))))), /* @__PURE__ */ React.createElement("div", { className: "shot-row sound-setting" }, soundToggle, /* @__PURE__ */ React.createElement("span", null, t("Un tono a 5 secondi dalla fine, due al cambio.", "One tone with 5 seconds left, two at the change."))), /* @__PURE__ */ React.createElement(LocalPicker, { ...{ pick, t, source } }), !source && /* @__PURE__ */ React.createElement(PoseSubjects, { api: api2, t, selected: subjects, change: filter }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, source ? source.name : t("Video casuale a ogni posa", "Random video for each pose")), source && /* @__PURE__ */ React.createElement("button", { onClick: () => pick(null) }, "\xD7 ", t("Usa video casuali", "Use random videos"))), !source?.choices && (subjects.length > 0 ? /* @__PURE__ */ React.createElement("p", null, t("Azzera il filtro per scegliere un singolo video.", "Clear the filter to choose a single video.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Usa sempre lo stesso video (facoltativo)", "Use one video throughout (optional)"), /* @__PURE__ */ React.createElement("input", { type: "search", value: query, placeholder: t("Cerca nel catalogo\u2026", "Search catalog\u2026"), onChange: (e) => {
       search(e.target.value);
       list([]);
       fail(false);
-    } })), query.trim() && /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, results.map((r) => /* @__PURE__ */ React.createElement("button", { key: r.id, onClick: () => pick(r) }, r.name, " \xB7 ", r.subject)), failed ? t("Ricerca non riuscita", "Search failed") : !results.length && t("Nessun video disponibile", "No available videos")))), /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: mode === "free" && (!Number.isInteger(+duration) || +duration < 1 || +duration > 86400), onClick: () => start(true) }, t("Inizia", "Start"), " \u2192")));
+    } })), query.trim() && /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, results.map((r) => /* @__PURE__ */ React.createElement("button", { key: r.id, onClick: () => pick(r) }, r.name, " \xB7 ", r.subject)), failed ? t("Ricerca non riuscita", "Search failed") : !results.length && t("Nessun video disponibile", "No available videos")))), /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: mode === "free" && (!Number.isInteger(+duration2) || +duration2 < 1 || +duration2 > 86400), onClick: () => start(true) }, mode === "school" ? t("Anteprima delle 18 pose", "Preview 18 poses") : t("Inizia", "Start"), " \u2192")));
   }
 
   // app.tsx
@@ -2069,10 +2176,10 @@
     const n = Math.floor(seconds2), pad = (v) => String(v).padStart(2, "0");
     return (n >= 3600 ? Math.floor(n / 3600) + ":" : "") + pad(Math.floor(n / 60) % 60) + ":" + pad(n % 60);
   }
-  function Timeline({ player, src, duration, position, t }) {
+  function Timeline({ player, src, duration: duration2, position, t }) {
     const [hover, setHover] = S5(null), [ready, show] = S5(false);
     const preview = React.useRef(null);
-    const target = hover === null ? null : Math.min(hover * duration, Math.max(0, duration - 0.05));
+    const target = hover === null ? null : Math.min(hover * duration2, Math.max(0, duration2 - 0.05));
     E5(() => {
       const video = preview.current;
       if (!video || target === null) return;
@@ -2094,11 +2201,11 @@
       };
     }, []);
     function inspect(e) {
-      if (!duration || e.pointerType === "touch") return;
+      if (!duration2 || e.pointerType === "touch") return;
       const rect = e.currentTarget.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       setHover(ratio);
-      if (Math.abs(preview.current.currentTime - ratio * duration) > 0.2) show(false);
+      if (Math.abs(preview.current.currentTime - ratio * duration2) > 0.2) show(false);
     }
     function rendered(e) {
       const v = e.currentTarget;
@@ -2113,10 +2220,10 @@
       {
         type: "range",
         min: "0",
-        max: duration,
+        max: duration2,
         step: "any",
         value: position,
-        disabled: !duration,
+        disabled: !duration2,
         "aria-label": t("Posizione video", "Video position"),
         "aria-valuetext": timestamp(position),
         onPointerMove: inspect,
@@ -2155,7 +2262,7 @@
   }
   function VideoPlayer({ id, t, startTime = 0, catalog = false, startShots = false, close = void 0, rotation = null, startMuted = false }) {
     const [shots, enable] = S5(startShots);
-    const [failed, setFailed] = S5(false), [playing, play] = S5(false), [duration, length] = S5(0), [position, seek] = S5(0);
+    const [failed, setFailed] = S5(false), [playing, play] = S5(false), [duration2, length] = S5(0), [position, seek] = S5(0);
     const [volume, level] = S5(1), [muted, mute] = S5(startMuted), [full, expand] = S5(false);
     const local = React.useRef(null), box = React.useRef(null);
     const player = rotation?.player || local;
@@ -2205,7 +2312,7 @@
       enable({ at });
     }
     E5(() => {
-      if (!canCapture || !duration) return;
+      if (!canCapture || !duration2) return;
       const shortcut = (e) => {
         if (e.key.toLowerCase() !== "f" || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
         if (e.target.closest?.("input:not([type=range]),textarea,select,[contenteditable]")) return;
@@ -2219,7 +2326,7 @@
       };
       window.addEventListener("keydown", shortcut);
       return () => window.removeEventListener("keydown", shortcut);
-    }, [shots, canCapture, duration]);
+    }, [shots, canCapture, duration2]);
     const action = playing ? t("Pausa", "Pause") : t("Riproduci", "Play");
     const audio = muted || !volume ? t("Attiva audio", "Unmute") : t("Disattiva audio", "Mute");
     return /* @__PURE__ */ React.createElement("div", { className: "daily-player", ref: box }, rotation && !shots && rotation.controls, /* @__PURE__ */ React.createElement(
@@ -2251,7 +2358,7 @@
         },
         "aria-label": catalog ? "Video" : t("Video del giorno", "Video of the day")
       }
-    ), custom && (!rotation || rotation.ready) && /* @__PURE__ */ React.createElement("div", { className: "play-controls" }, /* @__PURE__ */ React.createElement(Timeline, { player, src, duration, position, t }), /* @__PURE__ */ React.createElement("button", { title: action, "aria-label": action, onClick: toggle }, playing ? "\u2161" : "\u25B6"), /* @__PURE__ */ React.createElement("time", null, timestamp(position), " / ", timestamp(duration)), /* @__PURE__ */ React.createElement("button", { title: audio, "aria-label": audio, onClick: () => {
+    ), custom && (!rotation || rotation.ready) && /* @__PURE__ */ React.createElement("div", { className: "play-controls" }, /* @__PURE__ */ React.createElement(Timeline, { player, src, duration: duration2, position, t }), /* @__PURE__ */ React.createElement("button", { title: action, "aria-label": action, onClick: toggle }, playing ? "\u2161" : "\u25B6"), /* @__PURE__ */ React.createElement("time", null, timestamp(position), " / ", timestamp(duration2)), /* @__PURE__ */ React.createElement("button", { title: audio, "aria-label": audio, onClick: () => {
       const v = player.current;
       if (!v.volume) {
         v.volume = 1;
@@ -2271,7 +2378,7 @@
           player.current.muted = false;
         }
       }
-    ), /* @__PURE__ */ React.createElement("button", { "aria-label": full ? t("Esci da schermo intero", "Exit fullscreen") : t("Schermo intero", "Fullscreen"), onClick: fullscreen }, "\u26F6")), !failed && (!rotation || rotation.ready) && (shots ? /* @__PURE__ */ React.createElement(Shots, { burstButton, initialBurst: shots.at, src, duration, player, t, close: close || (() => enable(false)) }) : /* @__PURE__ */ React.createElement("div", { className: "player-actions" }, /* @__PURE__ */ React.createElement(SaveMoment, { player, id, api, t, timestamp }), canCapture && /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !duration, "aria-keyshortcuts": "F", onClick: photograph }, "\u25A3 ", t("Fotografo", "Photographer"), " ", /* @__PURE__ */ React.createElement("kbd", null, "F")), canCapture && /* @__PURE__ */ React.createElement("button", { className: "capture open-shots", onClick: () => enable(true) }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")))), failed && /* @__PURE__ */ React.createElement("p", { role: "alert" }, t("File non disponibile o formato non supportato dal browser. Prova un altro video.", "File unavailable or unsupported by your browser. Try another video.")));
+    ), /* @__PURE__ */ React.createElement("button", { "aria-label": full ? t("Esci da schermo intero", "Exit fullscreen") : t("Schermo intero", "Fullscreen"), onClick: fullscreen }, "\u26F6")), !failed && (!rotation || rotation.ready) && (shots ? /* @__PURE__ */ React.createElement(Shots, { burstButton, initialBurst: shots.at, src, duration: duration2, player, t, close: close || (() => enable(false)) }) : /* @__PURE__ */ React.createElement("div", { className: "player-actions" }, /* @__PURE__ */ React.createElement(SaveMoment, { player, id, api, t, timestamp }), canCapture && /* @__PURE__ */ React.createElement("button", { className: "capture", disabled: !duration2, "aria-keyshortcuts": "F", onClick: photograph }, "\u25A3 ", t("Fotografo", "Photographer"), " ", /* @__PURE__ */ React.createElement("kbd", null, "F")), canCapture && /* @__PURE__ */ React.createElement("button", { className: "capture open-shots", onClick: () => enable(true) }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")))), failed && /* @__PURE__ */ React.createElement("p", { role: "alert" }, t("File non disponibile o formato non supportato dal browser. Prova un altro video.", "File unavailable or unsupported by your browser. Try another video.")));
   }
   function driveKey(libraries) {
     return libraries.map((l) => l.id + "-" + l.status).join(",");

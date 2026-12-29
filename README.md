@@ -63,13 +63,21 @@ Prima di iniziare, apri **Filtro soggetti** e seleziona uno o più nomi. Puoi ce
 
 **Avvisi sonori** è disattivato all’apertura. Puoi attivarlo e silenziarlo sia nelle impostazioni sia durante la sessione. Nelle fasi più lunghe di 5 secondi, un tono breve avverte quando ne restano 5. Due note ascendenti segnalano la nuova posa, il cambio di fase in Memoria o la fine della Scuola di disegno. Gli avvisi usano l’audio del browser e i video delle pose restano muti.
 
-Scegli un esercizio e premi **Inizia**.
+Scegli un esercizio. Per Libera e Memoria premi **Inizia**. Per la Scuola di disegno premi **Anteprima delle 18 pose**.
 
 - **Libera** ripete pose da 1 a 86400 secondi fino alla chiusura.
 - **Scuola di disegno** propone 18 pose in 35 minuti di disegno, escluse pause e caricamenti. Le prime 10 durano 30 secondi ciascuna, le successive 5 durano 2 minuti, poi 2 da 5 minuti e una finale da 10 minuti. Al termine puoi ancora consultare la cronologia e salvare i riferimenti.
 - **Memoria** mostra una posa per 15 secondi e la nasconde per 60 secondi. Poi riappare la stessa immagine per il confronto, senza limite di tempo. Premi **Successiva** quando hai finito. La freccia destra anticipa il passaggio alla fase seguente.
 
 Il fotogramma casuale resta fermo e senza audio per disegnare su carta. Puoi mettere in pausa, passare alla posa successiva con la freccia destra o tornare alle impostazioni. Durante il conto alla rovescia viene precaricata una sola posa successiva. Se il caricamento richiede più tempo, la posa corrente resta visibile fino al cambio. Premi **▶ Apri video** in alto oppure fai clic sul fotogramma per avviare il filmato dal momento mostrato. Con **Torna alla posa** ritrovi il fotogramma di riferimento e con **Riprendi** riavvii il timer dal tempo rimasto. Cambiare scheda mette il timer in pausa. La cronologia dura fino alla chiusura della sessione o al ritorno alle impostazioni.
+
+### Anteprima della Scuola di disegno
+
+Controlla le 18 foto prima di partire. Ogni riquadro indica numero della posa e durata. Fai clic per ingrandire, usa ← e → per sfogliare e **Tieni** per passare alla foto seguente. Le foto che lasci nella griglia sono già confermate. **Sostituisci** cambia solo quella posa, rispettando la scelta del video o dei soggetti. Se la sostituzione fallisce resta la foto precedente. **Riprova mancanti** cerca le anteprime non ancora disponibili.
+
+Quando tutte le foto sono pronte, **Inizia sessione** avvia il timer. La sequenza usa i video e i minutaggi scelti nello stesso ordine. Le miniature sono temporanee. Tornando alle impostazioni si scarta la selezione.
+
+### Strumenti per le pose
 
 Premi **B** o **Bianco e nero** per alternare colore e scala di grigi senza fermare il timer. La scelta vale per tutte le pose della sessione, inclusa la cronologia. Il lettore e i JPEG mantengono i colori originali.
 

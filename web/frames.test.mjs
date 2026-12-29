@@ -1,3 +1,4 @@
+import {schoolPreview,approvedPoses} from './schoolPreview.ts'
 import {poseAudio,warningFor} from './cues.ts'
 import {moveView,zoomControls} from './zoom.ts'
 import {gridPath} from './grid.ts'
@@ -604,4 +605,68 @@ test('Drawing cues use different notes and respect mute and hidden tabs',()=>{
    assert.deepEqual(played.map(([hz])=>hz),[440,660,880])
    assert(played[2][1]>played[1][1])
  }finally{delete globalThis.AudioContext;delete globalThis.document}
+})
+
+test('School preview replaces just one pose, keeps it on failure and replays all approved timestamps',async()=>{
+ const decoder=new RouletteVideo()
+ let slots,fail=false
+ const requests=[]
+ const preview=schoolPreview(decoder,id=>{
+   requests.push(id)
+   return fail?[]:[{id:'42',name:'Fixed source'}]
+ },rows=>{slots=rows},async()=>new Blob(['preview']))
+ assert.equal(approvedPoses(slots),null)
+ await new Promise(setImmediate)
+ const first=approvedPoses(slots)
+ assert.equal(first.length,18)
+ assert.equal(requests.length,18)
+ preview.replace(7)
+ assert.equal(approvedPoses(slots),null)
+ await new Promise(setImmediate)
+ const approved=approvedPoses(slots)
+ assert.equal(requests[18],'42')
+ assert(Math.abs(approved[7].time-first[7].time)>=1.999)
+ assert.deepEqual(approved.filter((_,i)=>i!==7),first.filter((_,i)=>i!==7))
+ fail=true
+ preview.replace(7)
+ await new Promise(setImmediate)
+ assert(slots[7].failed)
+ assert.deepEqual(approvedPoses(slots),approved)
+ preview.close()
+ assert.equal(decoder.url,null)
+ assert(approved.every(p=>!('url' in p)))
+ approved[0].time=0
+ const videos=[new RouletteVideo(),new RouletteVideo()]
+ const shown=[],states=[]
+ const queue=poseQueue(videos,()=>assert.fail('unexpected random draw'),(slot,pose)=>{
+   shown.push({id:pose.id,name:pose.name,time:videos[slot].currentTime})
+ },s=>states.push(s),school.length,approved)
+ for(let i=0;i<19;i++){queue.next();await new Promise(setImmediate)}
+ assert.deepEqual(shown,approved)
+ assert(!states.includes('error'))
+ queue.close()
+})
+
+test('School preview retries missing poses and cancels outstanding requests on exit',async()=>{
+ let slots,requests=0,resolve
+ const decoder=new RouletteVideo()
+ const preview=schoolPreview(decoder,()=>{
+   requests++
+   if(requests===1)return []
+   if(requests===20)return new Promise(done=>resolve=done)
+   return [{id:String(requests),name:'Synthetic'}]
+ },rows=>{slots=rows},async()=>new Blob(['preview']))
+ await new Promise(setImmediate)
+ assert(slots[0].failed)
+ assert.equal(approvedPoses(slots),null)
+ preview.replace(0)
+ await new Promise(setImmediate)
+ assert.equal(approvedPoses(slots)[0].id,'19')
+ preview.replace(1)
+ const last=slots
+ preview.close()
+ resolve([{id:'20'}])
+ await new Promise(setImmediate)
+ assert.equal(slots,last)
+ assert.equal(decoder.url,null)
 })

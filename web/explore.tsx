@@ -1,14 +1,4 @@
-import {exploreFrames} from './frames'
-
-async function thumbnail(video:HTMLVideoElement){
- const canvas=document.createElement('canvas')
- const scale=Math.min(1,480/video.videoWidth,360/video.videoHeight)
- canvas.width=Math.max(1,Math.round(video.videoWidth*scale))
- canvas.height=Math.max(1,Math.round(video.videoHeight*scale))
- canvas.getContext('2d')!.drawImage(video,0,0,canvas.width,canvas.height)
- return new Promise<Blob>((resolve,reject)=>canvas.toBlob(
-   blob=>blob?resolve(blob):reject(new Error('JPEG')), 'image/jpeg',.82))
-}
+import {exploreFrames,thumbnail} from './frames'
 
 export function Explore({api,open,t,timestamp,paused,manage}){
  const [round,shuffle]=React.useState(0)
