@@ -1,3 +1,5 @@
+import {LocalPicker,LocalPlayer} from './localPicker'
+import {isPhoto,poseMedia} from './localMedia'
 import {poseAudio,warningFor} from './cues'
 import {PoseSubjects} from './poseSubjects'
 import {zoomControls} from './zoom'
@@ -22,7 +24,7 @@ function Reference({player,pose,api,t,pause}){
      const blob=await snapshot(player.current)
      if(!alive.current)return
      const link=document.createElement('a')
-     link.download='ViceVault-'+pose.id+'-'+Math.floor(pose.time*1000)+'ms.jpg'
+     link.download='ViceVault-'+(String(pose.id).startsWith('blob:')?'local':pose.id)+'-'+Math.floor(pose.time*1000)+'ms.jpg'
      const url=URL.createObjectURL(blob)
      setTimeout(()=>URL.revokeObjectURL(url),30000)
      link.href=url
@@ -31,7 +33,7 @@ function Reference({player,pose,api,t,pause}){
    }catch{if(alive.current)set('error')}
  }
  return <>
-   <SaveMoment player={player} id={pose.id} api={api} t={t} timestamp={time=>clock(Math.floor(time))} reference/>
+   {!String(pose.id).startsWith('blob:')&&<SaveMoment player={player} id={pose.id} api={api} t={t} timestamp={time=>clock(Math.floor(time))} reference/>}
    <button onClick={download} disabled={state==='busy'}>{state==='error'?t('Riprova JPEG','Retry JPEG'):state==='busy'?'…':'↓ JPEG'}</button>
  </>
 }
@@ -41,12 +43,12 @@ function Silhouette({player,offset,invert,t}){
  const [failed,fail]=S(false)
  React.useLayoutEffect(()=>{
    try{
-     const video=player.current
-     const scale=Math.min(1,1440/Math.max(video.videoWidth,video.videoHeight))
-     const width=canvas.current.width=Math.max(1,Math.round(video.videoWidth*scale))
-     const height=canvas.current.height=Math.max(1,Math.round(video.videoHeight*scale))
+     const media=poseMedia(player.current)
+     const scale=Math.min(1,1440/Math.max(media.width,media.height))
+     const width=canvas.current.width=Math.max(1,Math.round(media.width*scale))
+     const height=canvas.current.height=Math.max(1,Math.round(media.height*scale))
      const ctx=canvas.current.getContext('2d',{alpha:false,willReadFrequently:true})
-     ctx.drawImage(video,0,0,width,height)
+     ctx.drawImage(media.frame,0,0,width,height)
      const image=ctx.getImageData(0,0,width,height)
      source.current={ctx,image,model:analyzePose(image.data,width,height)}
    }catch{fail(true)}
@@ -63,9 +65,10 @@ function Silhouette({player,offset,invert,t}){
 
 function PoseGrid({player,layout,opacity}){
  const video=player.current
- const [size,resize]=S(()=>[video.videoWidth,video.videoHeight])
+ const dimensions=()=>{const {width,height}=poseMedia(video);return [width,height]}
+ const [size,resize]=S(dimensions)
  E(()=>{
-   const update=()=>resize([video.videoWidth,video.videoHeight])
+   const update=()=>resize(dimensions())
    video.addEventListener('resize',update)
    return()=>video.removeEventListener('resize',update)
  },[video])
@@ -120,7 +123,7 @@ function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,
  }
  E(()=>{
    queue.current=poseQueue([front.current,backBuffer.current],
-     id=>source?[source]:api('poses',{id,subjects:subjects.map(row=>row.id)}),
+     id=>source?.choices?source.choices(id):source?[source]:api('poses',{id,subjects:subjects.map(row=>row.id)}),
      (slot,current)=>{
        setMissed(false)
        const time=(slot===0?front:backBuffer).current.currentTime
@@ -192,6 +195,7 @@ function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,
    setPhase(phase==='running'?'paused':'running')
  }
  function watchPose(){
+   if(isPhoto(pose.id))return
    if(phase==='running')pause()
    setWatch({time:pose.time,id:pose.id,name})
  }
@@ -220,8 +224,8 @@ function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,
      <select title={t('Cronologia pose','Pose history')} aria-label={t('Cronologia pose','Pose history')} disabled={recall||live<1||phase==='loading'} value={cursor} onChange={e=>visit(+e.target.value)}>
        {history.map((item,i)=><option key={i} value={i}>{t('Posa','Pose')} {i+1} · {clock(Math.floor(item.time))} · {item.name}</option>)}
      </select>
-     <button className="pose-link" disabled={recall||!ready} title={name} onClick={watchPose}>
-       <strong>▶ {t('Apri video','Open video')}</strong>
+     <button className="pose-link" disabled={isPhoto(pose?.id)||recall||!ready} title={name} onClick={watchPose}>
+       <strong>{isPhoto(pose?.id)?t('Immagine','Image'):'▶ '+t('Apri video','Open video')}</strong>
        <span>{!ready&&!failed?t('Caricamento posa…','Loading pose…'):name}</span>
      </button>
      <button onClick={back}>{t('Impostazioni','Settings')}</button>
@@ -235,9 +239,9 @@ function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,
      {grid&&ready&&!recall&&!watch&&<PoseGrid key={round} {...{player,layout,opacity}}/>}
      </div>
      {recall&&<p role="status">{t('Disegna a memoria','Draw from memory')}</p>}
-     {ready&&!recall&&<button ref={surface} data-zoomed={scale>1} className="pose-open" aria-label={t('Riproduci ','Play ')+name} onClick={watchPose}/>}
+     {ready&&!recall&&<button ref={surface} data-zoomed={scale>1} className="pose-open" aria-label={(isPhoto(pose.id)?'Zoom ':t('Riproduci ','Play '))+name} onClick={watchPose}/>}
      {reviewing&&!ready&&<p role="status">{failed?t('Posa non disponibile','Pose unavailable'):t('Caricamento posa…','Loading pose…')}</p>}
-     {!reviewing&&(phase==='error'||slot<0)&&<p role="status">{phase==='error'?t('Nessun video riproducibile trovato. Prova un’altra posa o cambia video.','No playable video found. Try another pose or change video.'):t('Caricamento posa…','Loading pose…')}</p>}
+     {!reviewing&&(phase==='error'||slot<0)&&<p role="status">{phase==='error'?t('Nessun file leggibile. Prova un’altra posa o cambia selezione.','No readable file. Try another pose or change selection.'):t('Caricamento posa…','Loading pose…')}</p>}
    </div>
    <div className="pose-bar pose-controls">
      {missed&&!reviewing&&phase==='paused'&&<span role="status">{t('Nuova posa non disponibile. Riprova.','Next pose unavailable. Try again.')}</span>}
@@ -294,7 +298,8 @@ function Session({watch,setWatch,Player,source,subjects,mode,seconds,api,t,back,
      <div className="shot-row"><h3>{watch.name}</h3>
        <button autoFocus onClick={()=>setWatch(null)}>← {t('Torna alla posa','Back to pose')}</button>
      </div>
-     <Player catalog id={watch.id} startTime={watch.time} t={t}/>
+     {String(watch.id).startsWith('blob:')?<LocalPlayer {...{watch,t}}/>:
+       <Player catalog id={watch.id} startTime={watch.time} t={t}/>}
    </section>}
  </div>
 }
@@ -331,12 +336,13 @@ export function Drawing({Player,initial,close,api,t}){
    },200)
    return()=>{alive=false;clearTimeout(timer)}
  },[query,active])
+ E(()=>()=>source?.choices&&source.close(),[source])
  function pick(video){if(video)filter([]);select(video);search('');list([]);fail(false)}
  return <Modal label={label} close={watch?()=>setWatch(null):close}>
    {active?<Session {...{audio,soundToggle,subjects}} watch={watch} setWatch={setWatch} Player={Player} source={source} mode={mode} seconds={+duration} api={api} t={t} close={close} back={()=>start(false)}/>:
    <div className="drawing-setup">
      <div className="shot-row"><h3>{label}</h3><button onClick={close}>× {t('Chiudi','Close')}</button></div>
-     <p>{t('Ogni posa mostra un fotogramma casuale. Il timer parte quando l’immagine è pronta.','Each pose shows a random frame. The timer starts when the image is ready.')}</p>
+     <p>{t('Ogni posa mostra una foto o un fotogramma casuale. Il timer parte quando l’immagine è pronta.','Each pose shows a photo or a random frame. The timer starts when the image is ready.')}</p>
      <div className="practice-modes">{[
        ['free',t('Libera','Free')],['school',t('Scuola di disegno','Drawing school')],['memory',t('Memoria','Memory')]
      ].map(([key,title])=><button key={key} aria-pressed={mode===key} onClick={()=>choose(key)}>{title}</button>)}</div>
@@ -349,17 +355,18 @@ export function Drawing({Player,initial,close,api,t}){
      <div className="shot-row sound-setting">{soundToggle}
        <span>{t('Un tono a 5 secondi dalla fine, due al cambio.','One tone with 5 seconds left, two at the change.')}</span>
      </div>
+     <LocalPicker {...{pick,t}}/>
      {!source&&<PoseSubjects api={api} t={t} selected={subjects} change={filter}/>}
      <div className="shot-row"><b>{source?source.name:t('Video casuale a ogni posa','Random video for each pose')}</b>
        {source&&<button onClick={()=>pick(null)}>× {t('Usa video casuali','Use random videos')}</button>}</div>
-     {subjects.length>0?<p>{t('Azzera il filtro per scegliere un singolo video.','Clear the filter to choose a single video.')}</p>:<>
+     {!source?.choices&&(subjects.length>0?<p>{t('Azzera il filtro per scegliere un singolo video.','Clear the filter to choose a single video.')}</p>:<>
      <label>{t('Usa sempre lo stesso video (facoltativo)','Use one video throughout (optional)')}
        <input type="search" value={query} placeholder={t('Cerca nel catalogo…','Search catalog…')} onChange={e=>{search(e.target.value);list([]);fail(false)}}/>
      </label>
      {query.trim()&&<div className="pose-results">
        {results.map(r=><button key={r.id} onClick={()=>pick(r)}>{r.name} · {r.subject}</button>)}
        {failed?t('Ricerca non riuscita','Search failed'):!results.length&&t('Nessun video disponibile','No available videos')}
-     </div>}</>}
+     </div>}</>)}
      <button className="hot" disabled={mode==='free'&&(!Number.isInteger(+duration)||+duration<1||+duration>86400)} onClick={()=>start(true)}>{t('Inizia','Start')} →</button>
    </div>}
  </Modal>

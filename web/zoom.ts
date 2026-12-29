@@ -1,3 +1,4 @@
+import {poseMedia} from './localMedia.ts'
 type Point={x:number,y:number}
 type View=Point & {scale:number}
 const center={x:0,y:0}
@@ -21,7 +22,8 @@ export function zoomControls(button:HTMLButtonElement,layer:HTMLElement,video:HT
  const points=new Map<number,Point>()
  function move(scale:number,from=center,to=from){
    const {width,height}=button.getBoundingClientRect()
-   const next=moveView(view,scale,from,to,width,height,video.videoWidth/video.videoHeight)
+   const media=poseMedia(video)
+   const next=moveView(view,scale,from,to,width,height,media.width/media.height)
    layer.style.transform=next.scale===1?'':`translate(${next.x}px,${next.y}px) scale(${next.scale})`
    if(next.scale!==view.scale)display(next.scale)
    view=next

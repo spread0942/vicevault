@@ -1,4 +1,57 @@
 (() => {
+  // localMedia.ts
+  function photos(files, recursive) {
+    return files.filter((file) => (recursive || (file.webkitRelativePath || "").split("/").length <= 2) && (/^image\/(jpeg|png|webp|avif|bmp|gif|heic|heif)$/i.test(file.type) || /\.(jpe?g|jfif|png|webp|avif|bmp|gif|heic|heif)$/i.test(file.name)));
+  }
+  function localSelection(files, images, name) {
+    const urls = /* @__PURE__ */ new Map();
+    function candidate(file) {
+      return { name: file.name, get id() {
+        if (!urls.has(file)) urls.set(file, URL.createObjectURL(file) + (images ? "#photo" : ""));
+        return urls.get(file);
+      } };
+    }
+    let bag = [];
+    function* choices(previous) {
+      const tried = /* @__PURE__ */ new Set();
+      while (tried.size < files.length) {
+        if (!bag.length) bag = files.slice();
+        let i = Math.floor(Math.random() * bag.length);
+        if (bag.length > 1 && urls.get(bag[i]) === previous) i = (i + 1) % bag.length;
+        const file = bag[i];
+        bag[i] = bag[bag.length - 1];
+        bag.pop();
+        if (tried.has(file)) continue;
+        tried.add(file);
+        yield candidate(file);
+      }
+    }
+    return { name, choices, close() {
+      for (const url of urls.values()) URL.revokeObjectURL(url.split("#")[0]);
+      urls.clear();
+    } };
+  }
+  var isPhoto = (id) => typeof id === "string" && id.startsWith("blob:") && id.endsWith("#photo");
+  var decoded = /* @__PURE__ */ new WeakMap();
+  function poseMedia(video) {
+    const image = decoded.get(video);
+    return image ? { frame: image, width: image.naturalWidth, height: image.naturalHeight } : { frame: video, width: video.videoWidth, height: video.videoHeight };
+  }
+  async function loadPhoto(video, url, signal) {
+    const image = new Image();
+    const cancel2 = () => image.removeAttribute("src");
+    signal.addEventListener("abort", cancel2);
+    try {
+      image.src = url;
+      await image.decode();
+      signal.throwIfAborted();
+      decoded.set(video, image);
+      video.poster = url;
+    } finally {
+      signal.removeEventListener("abort", cancel2);
+    }
+  }
+
   // frames.ts
   var limit = 120;
   function seconds(value) {
@@ -135,19 +188,20 @@
     return horizontal > 12 * 3 * (width - 1) * (height - 1) && vertical * 12 < horizontal;
   }
   async function snapshot(video, direct = false) {
-    const scale = Math.min(1, 4096 / Math.max(video.videoWidth, video.videoHeight));
-    const width = Math.max(1, Math.round(video.videoWidth * scale));
-    const height = Math.max(1, Math.round(video.videoHeight * scale));
+    const media = poseMedia(video);
+    const scale = Math.min(1, 4096 / Math.max(media.width, media.height));
+    const width = Math.max(1, Math.round(media.width * scale));
+    const height = Math.max(1, Math.round(media.height * scale));
     const ctx = surface(width, height);
     let frame;
     if (!direct && typeof createImageBitmap === "function") {
       try {
-        frame = await createImageBitmap(video);
+        frame = await createImageBitmap(media.frame);
       } catch {
       }
     }
     try {
-      ctx.drawImage(frame || video, 0, 0, width, height);
+      ctx.drawImage(frame || media.frame, 0, 0, width, height);
     } finally {
       frame?.close();
     }
@@ -230,7 +284,11 @@
     for (const source of sources) {
       signal.throwIfAborted();
       try {
-        const url = "/api/source?id=" + source.id;
+        if (isPhoto(source.id)) {
+          await loadPhoto(video, source.id, signal);
+          return source;
+        }
+        const url = String(source.id).startsWith("blob:") ? source.id : "/api/source?id=" + source.id;
         if (video.getAttribute("src") !== url || video.error || video.readyState < 2 || video.seeking) {
           const ready = waitVideo(video, "loadedmetadata", signal);
           video.src = url;
@@ -1056,266 +1114,6 @@
     return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "grid" }, frames.map((frame) => /* @__PURE__ */ React.createElement("button", { className: "moment", key: frame.url, onClick: () => open(frame), title: frame.name }, /* @__PURE__ */ React.createElement("img", { loading: "lazy", src: frame.url, alt: "" }), /* @__PURE__ */ React.createElement("span", null, frame.name), /* @__PURE__ */ React.createElement("b", null, timestamp2(frame.time))))), /* @__PURE__ */ React.createElement("div", { className: "line", ref: end, role: "status" }, phase === "loading" && t("Cerco fotogrammi\u2026", "Finding frames\u2026"), phase === "empty" && /* @__PURE__ */ React.createElement(React.Fragment, null, t("Nessun video disponibile per Esplora.", "No videos available to explore."), manage), phase === "failed" && t("Impossibile estrarre altri fotogrammi. Verifica i file e i codec del browser.", "Could not extract more frames. Check files and browser codecs."), (phase === "ready" || phase === "failed") && /* @__PURE__ */ React.createElement("button", { onClick: () => setPhase("loading") }, phase === "failed" ? t("Riprova", "Retry") : t("Carica altri", "Load more"))));
   }
 
-  // cues.ts
-  function warningFor(seconds2) {
-    let pending = seconds2 > 5;
-    return (remaining) => {
-      if (!pending || remaining > 5e3) return false;
-      pending = false;
-      return remaining > 0;
-    };
-  }
-  function poseAudio(unavailable) {
-    let context = null;
-    function stop() {
-      const current = context;
-      context = null;
-      current?.close().catch(() => {
-      });
-    }
-    function fail() {
-      stop();
-      unavailable();
-    }
-    function enable() {
-      try {
-        const current = context ?? new AudioContext();
-        context = current;
-        current.resume().catch(() => {
-          if (context === current) fail();
-        });
-      } catch {
-        fail();
-      }
-    }
-    function play(change) {
-      if (!context || context.state !== "running" || document.hidden) return;
-      try {
-        const now = context.currentTime;
-        const tones = change ? [660, 880] : [440];
-        for (const [i, hz] of tones.entries()) {
-          const at = now + i * 0.14;
-          const tone = context.createOscillator(), gain = context.createGain();
-          tone.frequency.value = hz;
-          gain.gain.setValueAtTime(0, at);
-          gain.gain.linearRampToValueAtTime(0.075, at + 0.012);
-          gain.gain.exponentialRampToValueAtTime(1e-4, at + 0.12);
-          tone.connect(gain);
-          gain.connect(context.destination);
-          tone.start(at);
-          tone.stop(at + 0.13);
-        }
-      } catch {
-        fail();
-      }
-    }
-    return { enable, stop, play };
-  }
-
-  // poseSubjects.tsx
-  function PoseSubjects({ api: api2, t, selected, change }) {
-    const [rows, set] = React.useState(null), [query, search] = React.useState("");
-    const [retry, refresh] = React.useState(0);
-    React.useEffect(() => {
-      let alive = true;
-      api2("poseSubjects").then((data) => {
-        if (alive) set(data);
-      }).catch(() => {
-        if (alive) set(false);
-      });
-      return () => {
-        alive = false;
-      };
-    }, [retry]);
-    const matches = rows && rows.filter((r) => (r.name + " " + r.path).toLowerCase().includes(query.trim().toLowerCase()));
-    const same = (a, b) => a.library === b.library && a.name === b.name;
-    function toggle(row) {
-      change(selected.some((item) => same(item, row)) ? selected.filter((item) => !same(item, row)) : [...selected, row]);
-    }
-    return /* @__PURE__ */ React.createElement("details", { className: "pose-subjects" }, /* @__PURE__ */ React.createElement("summary", null, t("Filtro soggetti", "Subject filter"), " \xB7 ", selected.length || t("Tutti", "All")), selected.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, selected.map((row) => /* @__PURE__ */ React.createElement("button", { key: row.id, title: row.path, onClick: () => toggle(row) }, "\xD7 ", row.name)), /* @__PURE__ */ React.createElement("button", { onClick: () => change([]) }, t("Azzera filtro", "Clear filter"))), rows === false ? /* @__PURE__ */ React.createElement("button", { onClick: () => refresh(retry + 1) }, t("Caricamento non riuscito. Riprova", "Loading failed. Retry")) : rows === null ? /* @__PURE__ */ React.createElement("p", null, t("Caricamento\u2026", "Loading\u2026")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("input", { type: "search", "aria-label": t("Cerca soggetti", "Search subjects"), placeholder: t("Cerca soggetto o libreria\u2026", "Search subject or library\u2026"), value: query, onChange: (e) => search(e.target.value) }), /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, matches.map((row) => /* @__PURE__ */ React.createElement("label", { key: row.id }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: selected.some((item) => same(item, row)), onChange: () => toggle(row) }), /* @__PURE__ */ React.createElement("span", null, row.name, " \xB7 ", row.total, /* @__PURE__ */ React.createElement("small", null, row.path)))), !matches.length && /* @__PURE__ */ React.createElement("p", null, t("Nessun soggetto disponibile", "No available subjects")))));
-  }
-
-  // zoom.ts
-  var center = { x: 0, y: 0 };
-  var initial = { ...center, scale: 1 };
-  var clamp = (value, max) => Math.max(-max, Math.min(max, value));
-  function moveView(view, scale, from, to, width, height, aspect) {
-    if (!width || !height || !(aspect > 0)) return view;
-    scale = Math.max(1, Math.min(8, scale));
-    if (scale === 1) return initial;
-    const ratio = scale / view.scale;
-    const maxX = Math.max(0, (Math.min(width, height * aspect) * scale - width) / 2);
-    const maxY = Math.max(0, (Math.min(height, width / aspect) * scale - height) / 2);
-    return { scale, x: clamp(to.x + (view.x - from.x) * ratio, maxX), y: clamp(to.y + (view.y - from.y) * ratio, maxY) };
-  }
-  function zoomControls(button, layer, video, display) {
-    let view = initial, dragged = false;
-    const points = /* @__PURE__ */ new Map();
-    function move(scale, from = center, to = from) {
-      const { width, height } = button.getBoundingClientRect();
-      const next = moveView(view, scale, from, to, width, height, video.videoWidth / video.videoHeight);
-      layer.style.transform = next.scale === 1 ? "" : `translate(${next.x}px,${next.y}px) scale(${next.scale})`;
-      if (next.scale !== view.scale) display(next.scale);
-      view = next;
-    }
-    function point(e) {
-      const rect = button.getBoundingClientRect();
-      return { x: e.clientX - rect.left - rect.width / 2, y: e.clientY - rect.top - rect.height / 2 };
-    }
-    function wheel(e) {
-      if (!e.deltaY || e.ctrlKey || e.metaKey) return;
-      e.preventDefault();
-      const delta = e.deltaMode === 0 ? e.deltaY : e.deltaY * 32;
-      move(view.scale * Math.exp(-clamp(delta, 160) * 25e-4), point(e));
-    }
-    function down(e) {
-      if (e.button !== 0 || points.size >= 2) return;
-      dragged = points.size > 0;
-      button.setPointerCapture(e.pointerId);
-      points.set(e.pointerId, point(e));
-    }
-    function gesture(e) {
-      const from = points.get(e.pointerId);
-      if (!from) return;
-      const to = point(e);
-      if (!dragged && Math.hypot(to.x - from.x, to.y - from.y) < 5) return;
-      dragged = true;
-      points.set(e.pointerId, to);
-      if (points.size === 1) {
-        move(view.scale, from, to);
-        return;
-      }
-      const [other] = Array.from(points.values()).filter((p) => p !== to);
-      const distance = (p) => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));
-      const midpoint = (p) => ({ x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 });
-      move(view.scale * distance(to) / distance(from), midpoint(from), midpoint(to));
-    }
-    function up(e) {
-      points.delete(e.pointerId);
-    }
-    function click(e) {
-      if (dragged && e.detail !== 0) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    }
-    const resize = () => move(view.scale);
-    const observer = new ResizeObserver(resize);
-    observer.observe(button);
-    video.addEventListener("resize", resize);
-    button.addEventListener("wheel", wheel, { passive: false });
-    button.addEventListener("pointerdown", down);
-    button.addEventListener("pointermove", gesture);
-    button.addEventListener("pointerup", up);
-    button.addEventListener("pointercancel", up);
-    button.addEventListener("lostpointercapture", up);
-    button.addEventListener("click", click);
-    function close() {
-      observer.disconnect();
-      video.removeEventListener("resize", resize);
-      button.removeEventListener("wheel", wheel);
-      button.removeEventListener("pointerdown", down);
-      button.removeEventListener("pointermove", gesture);
-      button.removeEventListener("pointerup", up);
-      button.removeEventListener("pointercancel", up);
-      button.removeEventListener("lostpointercapture", up);
-      button.removeEventListener("click", click);
-      layer.style.transform = "";
-    }
-    return { step: (factor) => move(view.scale * factor), reset: () => move(1), close };
-  }
-
-  // grid.ts
-  function gridPath(width, height, layout) {
-    if (!(width > 0 && height > 0)) return "";
-    const lines = [];
-    if (layout === "squares") {
-      const step = Math.max(width, height) / 8;
-      for (let i = -3; i <= 3; i++) {
-        const x = width / 2 + i * step, y = height / 2 + i * step;
-        if (x > 0 && x < width) lines.push(`M${x} 0V${height}`);
-        if (y > 0 && y < height) lines.push(`M0 ${y}H${width}`);
-      }
-    } else {
-      const n = Number(layout);
-      if (![3, 4, 8].includes(n)) return "";
-      for (let i = 1; i < n; i++) {
-        lines.push(`M${width * i / n} 0V${height}`, `M0 ${height * i / n}H${width}`);
-      }
-    }
-    return lines.join(" ");
-  }
-
-  // silhouette.ts
-  function analyzePose(pixels, width, height) {
-    const gray = new Uint8Array(width * height);
-    const hist = new Uint32Array(256);
-    let sum = 0;
-    for (let i = 0; i < gray.length; i++) {
-      const j = i * 4;
-      const value = 77 * pixels[j] + 150 * pixels[j + 1] + 29 * pixels[j + 2] >> 8;
-      gray[i] = value;
-      hist[value]++;
-      sum += value;
-    }
-    let count = 0, partial = 0, best = -1, threshold = 128;
-    for (let i = 0; i < 255; i++) {
-      partial += hist[i] * i;
-      count += hist[i];
-      const other = gray.length - count;
-      if (!count || !other) continue;
-      const a = partial / count, b = (sum - partial) / other;
-      const score = count * other * (a - b) ** 2;
-      if (score > best) {
-        best = score;
-        let next = i + 1;
-        while (!hist[next]) next++;
-        threshold = Math.floor((i + next) / 2);
-      }
-    }
-    let balance = 0;
-    for (let x = 0; x < width; x++) {
-      balance += gray[x] <= threshold ? 1 : -1;
-      balance += gray[gray.length - width + x] <= threshold ? 1 : -1;
-    }
-    for (let y = 1; y < height - 1; y++) {
-      balance += gray[y * width] <= threshold ? 1 : -1;
-      balance += gray[(y + 1) * width - 1] <= threshold ? 1 : -1;
-    }
-    return { gray, width, height, threshold, lightSubject: balance > 0 };
-  }
-  function paintPose(model, offset, invert, pixels) {
-    const { gray, width, height, threshold, lightSubject } = model;
-    const cutoff = Math.max(0, Math.min(254, threshold + offset));
-    const reverse = lightSubject !== invert;
-    for (let y = 0; y < height; y++) {
-      const row = y * width, above = Math.max(0, row - width), below = Math.min(gray.length - width, row + width);
-      for (let x = 0; x < width; x++) {
-        const l = Math.max(0, x - 1), r = Math.min(width - 1, x + 1);
-        const sum = gray[above + l] + gray[above + x] + gray[above + r] + gray[row + l] + gray[row + x] + gray[row + r] + gray[below + l] + gray[below + x] + gray[below + r];
-        const value = sum <= cutoff * 9 !== reverse ? 0 : 255;
-        const j = (row + x) * 4;
-        pixels[j] = pixels[j + 1] = pixels[j + 2] = value;
-        pixels[j + 3] = 255;
-      }
-    }
-  }
-
-  // practice.ts
-  var school = [...Array(10).fill(30), ...Array(5).fill(120), 300, 300, 600];
-  function firstStage(mode, index, seconds2) {
-    if (mode === "memory") return { kind: "observe", duration: 15 };
-    return { kind: "draw", duration: mode === "school" ? school[index] : seconds2 };
-  }
-  function followingStage(mode, index, kind) {
-    if (mode === "memory") {
-      if (kind === "observe") return { kind: "recall", duration: 60 };
-      if (kind === "recall") return { kind: "compare", duration: 0 };
-    }
-    if (mode === "school" && index === school.length - 1) return { kind: "done", duration: 0 };
-    return null;
-  }
-
   // shots.tsx
   var { useState: S3, useEffect: E3, useRef: R2 } = React;
   function stamp(time) {
@@ -1495,6 +1293,314 @@
     } }, /* @__PURE__ */ React.createElement("img", { className: "shot-large", src: current.url, alt: shotTime(current) }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => move(-1), "aria-label": t("Precedente", "Previous") }, "\u2190"), /* @__PURE__ */ React.createElement("button", { onClick: () => jump(current) }, "\u25B6 ", shotTime(current)), select(current), /* @__PURE__ */ React.createElement("button", { onClick: () => move(1), "aria-label": t("Successivo", "Next") }, "\u2192"), /* @__PURE__ */ React.createElement("button", { onClick: () => open(-1) }, "\xD7 ", t("Chiudi", "Close")))));
   }
 
+  // localPicker.tsx
+  function LocalPicker({ pick, t }) {
+    const [pending, ask] = React.useState(null);
+    const [error, fail] = React.useState("");
+    const video = React.useRef(null), images = React.useRef(null), folder = React.useRef(null);
+    function read(input, kind) {
+      const files = Array.from(input.files);
+      input.value = "";
+      if (!files.length) return;
+      fail("");
+      if (kind === "video") return pick(localSelection(files, false, files[0].name));
+      const all = photos(files, true);
+      const top = kind === "folder" ? photos(files, false) : all;
+      if (!all.length) return fail(t("Nessuna immagine trovata nella selezione.", "No images found in selection."));
+      if (kind === "folder") ask({ top, all, name: files[0].webkitRelativePath.split("/")[0] });
+      else choose(all);
+    }
+    function choose(files) {
+      const prefix = pending ? pending.name + " \xB7 " : "";
+      ask(null);
+      pick(localSelection(files, true, prefix + files.length + t(" immagini", " images")));
+    }
+    return /* @__PURE__ */ React.createElement("fieldset", { className: "local-picker" }, /* @__PURE__ */ React.createElement("legend", null, t("Dal dispositivo", "From device")), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { onClick: () => video.current.click() }, t("Video locale", "Local video")), /* @__PURE__ */ React.createElement("button", { onClick: () => images.current.click() }, t("Immagini", "Images")), /* @__PURE__ */ React.createElement("button", { onClick: () => folder.current.click() }, t("Cartella di immagini", "Image folder"))), /* @__PURE__ */ React.createElement("input", { hidden: true, ref: video, type: "file", accept: "video/*", onChange: (e) => read(e.target, "video") }), /* @__PURE__ */ React.createElement("input", { hidden: true, ref: images, type: "file", accept: "image/*", multiple: true, onChange: (e) => read(e.target, "images") }), /* @__PURE__ */ React.createElement("input", { hidden: true, ref: folder, type: "file", webkitdirectory: "", multiple: true, onChange: (e) => read(e.target, "folder") }), /* @__PURE__ */ React.createElement("small", null, t("I file restano sul dispositivo e non vengono aggiunti al catalogo.", "Files stay on your device and are never added to the catalog.")), pending && /* @__PURE__ */ React.createElement(Modal, { label: pending.name, close: () => ask(null) }, /* @__PURE__ */ React.createElement("h3", null, pending.name), /* @__PURE__ */ React.createElement("p", null, t("Includere anche le immagini nelle sottocartelle?", "Include images in subfolders?")), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("button", { disabled: !pending.top.length, onClick: () => choose(pending.top) }, t("Solo questa cartella", "This folder only"), " \xB7 ", pending.top.length), /* @__PURE__ */ React.createElement("button", { onClick: () => choose(pending.all) }, t("Includi sottocartelle", "Include subfolders"), " \xB7 ", pending.all.length), /* @__PURE__ */ React.createElement("button", { onClick: () => ask(null) }, t("Annulla", "Cancel")))), error && /* @__PURE__ */ React.createElement("div", { role: "alert" }, error));
+  }
+  function LocalPlayer({ watch, t }) {
+    const player = React.useRef(null), burstButton = React.useRef(null);
+    const [duration, setDuration] = React.useState(0), [shots, open] = React.useState(false);
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      "video",
+      {
+        ref: player,
+        className: "local-play",
+        controls: true,
+        autoPlay: true,
+        playsInline: true,
+        src: watch.id,
+        onLoadedMetadata: (e) => {
+          e.currentTarget.currentTime = watch.time;
+          setDuration(e.currentTarget.duration);
+        }
+      }
+    ), shots ? /* @__PURE__ */ React.createElement(Shots, { ...{ player, burstButton, duration, t }, src: watch.id, initialBurst: void 0, close: () => open(false) }) : /* @__PURE__ */ React.createElement("button", { disabled: !duration, onClick: () => {
+      player.current.pause();
+      open(true);
+    } }, "\u25A3 ", t("Modalit\xE0 Scatti", "Frame capture")));
+  }
+
+  // cues.ts
+  function warningFor(seconds2) {
+    let pending = seconds2 > 5;
+    return (remaining) => {
+      if (!pending || remaining > 5e3) return false;
+      pending = false;
+      return remaining > 0;
+    };
+  }
+  function poseAudio(unavailable) {
+    let context = null;
+    function stop() {
+      const current = context;
+      context = null;
+      current?.close().catch(() => {
+      });
+    }
+    function fail() {
+      stop();
+      unavailable();
+    }
+    function enable() {
+      try {
+        const current = context ?? new AudioContext();
+        context = current;
+        current.resume().catch(() => {
+          if (context === current) fail();
+        });
+      } catch {
+        fail();
+      }
+    }
+    function play(change) {
+      if (!context || context.state !== "running" || document.hidden) return;
+      try {
+        const now = context.currentTime;
+        const tones = change ? [660, 880] : [440];
+        for (const [i, hz] of tones.entries()) {
+          const at = now + i * 0.14;
+          const tone = context.createOscillator(), gain = context.createGain();
+          tone.frequency.value = hz;
+          gain.gain.setValueAtTime(0, at);
+          gain.gain.linearRampToValueAtTime(0.075, at + 0.012);
+          gain.gain.exponentialRampToValueAtTime(1e-4, at + 0.12);
+          tone.connect(gain);
+          gain.connect(context.destination);
+          tone.start(at);
+          tone.stop(at + 0.13);
+        }
+      } catch {
+        fail();
+      }
+    }
+    return { enable, stop, play };
+  }
+
+  // poseSubjects.tsx
+  function PoseSubjects({ api: api2, t, selected, change }) {
+    const [rows, set] = React.useState(null), [query, search] = React.useState("");
+    const [retry, refresh] = React.useState(0);
+    React.useEffect(() => {
+      let alive = true;
+      api2("poseSubjects").then((data) => {
+        if (alive) set(data);
+      }).catch(() => {
+        if (alive) set(false);
+      });
+      return () => {
+        alive = false;
+      };
+    }, [retry]);
+    const matches = rows && rows.filter((r) => (r.name + " " + r.path).toLowerCase().includes(query.trim().toLowerCase()));
+    const same = (a, b) => a.library === b.library && a.name === b.name;
+    function toggle(row) {
+      change(selected.some((item) => same(item, row)) ? selected.filter((item) => !same(item, row)) : [...selected, row]);
+    }
+    return /* @__PURE__ */ React.createElement("details", { className: "pose-subjects" }, /* @__PURE__ */ React.createElement("summary", null, t("Filtro soggetti", "Subject filter"), " \xB7 ", selected.length || t("Tutti", "All")), selected.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, selected.map((row) => /* @__PURE__ */ React.createElement("button", { key: row.id, title: row.path, onClick: () => toggle(row) }, "\xD7 ", row.name)), /* @__PURE__ */ React.createElement("button", { onClick: () => change([]) }, t("Azzera filtro", "Clear filter"))), rows === false ? /* @__PURE__ */ React.createElement("button", { onClick: () => refresh(retry + 1) }, t("Caricamento non riuscito. Riprova", "Loading failed. Retry")) : rows === null ? /* @__PURE__ */ React.createElement("p", null, t("Caricamento\u2026", "Loading\u2026")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("input", { type: "search", "aria-label": t("Cerca soggetti", "Search subjects"), placeholder: t("Cerca soggetto o libreria\u2026", "Search subject or library\u2026"), value: query, onChange: (e) => search(e.target.value) }), /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, matches.map((row) => /* @__PURE__ */ React.createElement("label", { key: row.id }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: selected.some((item) => same(item, row)), onChange: () => toggle(row) }), /* @__PURE__ */ React.createElement("span", null, row.name, " \xB7 ", row.total, /* @__PURE__ */ React.createElement("small", null, row.path)))), !matches.length && /* @__PURE__ */ React.createElement("p", null, t("Nessun soggetto disponibile", "No available subjects")))));
+  }
+
+  // zoom.ts
+  var center = { x: 0, y: 0 };
+  var initial = { ...center, scale: 1 };
+  var clamp = (value, max) => Math.max(-max, Math.min(max, value));
+  function moveView(view, scale, from, to, width, height, aspect) {
+    if (!width || !height || !(aspect > 0)) return view;
+    scale = Math.max(1, Math.min(8, scale));
+    if (scale === 1) return initial;
+    const ratio = scale / view.scale;
+    const maxX = Math.max(0, (Math.min(width, height * aspect) * scale - width) / 2);
+    const maxY = Math.max(0, (Math.min(height, width / aspect) * scale - height) / 2);
+    return { scale, x: clamp(to.x + (view.x - from.x) * ratio, maxX), y: clamp(to.y + (view.y - from.y) * ratio, maxY) };
+  }
+  function zoomControls(button, layer, video, display) {
+    let view = initial, dragged = false;
+    const points = /* @__PURE__ */ new Map();
+    function move(scale, from = center, to = from) {
+      const { width, height } = button.getBoundingClientRect();
+      const media = poseMedia(video);
+      const next = moveView(view, scale, from, to, width, height, media.width / media.height);
+      layer.style.transform = next.scale === 1 ? "" : `translate(${next.x}px,${next.y}px) scale(${next.scale})`;
+      if (next.scale !== view.scale) display(next.scale);
+      view = next;
+    }
+    function point(e) {
+      const rect = button.getBoundingClientRect();
+      return { x: e.clientX - rect.left - rect.width / 2, y: e.clientY - rect.top - rect.height / 2 };
+    }
+    function wheel(e) {
+      if (!e.deltaY || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaMode === 0 ? e.deltaY : e.deltaY * 32;
+      move(view.scale * Math.exp(-clamp(delta, 160) * 25e-4), point(e));
+    }
+    function down(e) {
+      if (e.button !== 0 || points.size >= 2) return;
+      dragged = points.size > 0;
+      button.setPointerCapture(e.pointerId);
+      points.set(e.pointerId, point(e));
+    }
+    function gesture(e) {
+      const from = points.get(e.pointerId);
+      if (!from) return;
+      const to = point(e);
+      if (!dragged && Math.hypot(to.x - from.x, to.y - from.y) < 5) return;
+      dragged = true;
+      points.set(e.pointerId, to);
+      if (points.size === 1) {
+        move(view.scale, from, to);
+        return;
+      }
+      const [other] = Array.from(points.values()).filter((p) => p !== to);
+      const distance = (p) => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));
+      const midpoint = (p) => ({ x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 });
+      move(view.scale * distance(to) / distance(from), midpoint(from), midpoint(to));
+    }
+    function up(e) {
+      points.delete(e.pointerId);
+    }
+    function click(e) {
+      if (dragged && e.detail !== 0) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+    const resize = () => move(view.scale);
+    const observer = new ResizeObserver(resize);
+    observer.observe(button);
+    video.addEventListener("resize", resize);
+    button.addEventListener("wheel", wheel, { passive: false });
+    button.addEventListener("pointerdown", down);
+    button.addEventListener("pointermove", gesture);
+    button.addEventListener("pointerup", up);
+    button.addEventListener("pointercancel", up);
+    button.addEventListener("lostpointercapture", up);
+    button.addEventListener("click", click);
+    function close() {
+      observer.disconnect();
+      video.removeEventListener("resize", resize);
+      button.removeEventListener("wheel", wheel);
+      button.removeEventListener("pointerdown", down);
+      button.removeEventListener("pointermove", gesture);
+      button.removeEventListener("pointerup", up);
+      button.removeEventListener("pointercancel", up);
+      button.removeEventListener("lostpointercapture", up);
+      button.removeEventListener("click", click);
+      layer.style.transform = "";
+    }
+    return { step: (factor) => move(view.scale * factor), reset: () => move(1), close };
+  }
+
+  // grid.ts
+  function gridPath(width, height, layout) {
+    if (!(width > 0 && height > 0)) return "";
+    const lines = [];
+    if (layout === "squares") {
+      const step = Math.max(width, height) / 8;
+      for (let i = -3; i <= 3; i++) {
+        const x = width / 2 + i * step, y = height / 2 + i * step;
+        if (x > 0 && x < width) lines.push(`M${x} 0V${height}`);
+        if (y > 0 && y < height) lines.push(`M0 ${y}H${width}`);
+      }
+    } else {
+      const n = Number(layout);
+      if (![3, 4, 8].includes(n)) return "";
+      for (let i = 1; i < n; i++) {
+        lines.push(`M${width * i / n} 0V${height}`, `M0 ${height * i / n}H${width}`);
+      }
+    }
+    return lines.join(" ");
+  }
+
+  // silhouette.ts
+  function analyzePose(pixels, width, height) {
+    const gray = new Uint8Array(width * height);
+    const hist = new Uint32Array(256);
+    let sum = 0;
+    for (let i = 0; i < gray.length; i++) {
+      const j = i * 4;
+      const value = 77 * pixels[j] + 150 * pixels[j + 1] + 29 * pixels[j + 2] >> 8;
+      gray[i] = value;
+      hist[value]++;
+      sum += value;
+    }
+    let count = 0, partial = 0, best = -1, threshold = 128;
+    for (let i = 0; i < 255; i++) {
+      partial += hist[i] * i;
+      count += hist[i];
+      const other = gray.length - count;
+      if (!count || !other) continue;
+      const a = partial / count, b = (sum - partial) / other;
+      const score = count * other * (a - b) ** 2;
+      if (score > best) {
+        best = score;
+        let next = i + 1;
+        while (!hist[next]) next++;
+        threshold = Math.floor((i + next) / 2);
+      }
+    }
+    let balance = 0;
+    for (let x = 0; x < width; x++) {
+      balance += gray[x] <= threshold ? 1 : -1;
+      balance += gray[gray.length - width + x] <= threshold ? 1 : -1;
+    }
+    for (let y = 1; y < height - 1; y++) {
+      balance += gray[y * width] <= threshold ? 1 : -1;
+      balance += gray[(y + 1) * width - 1] <= threshold ? 1 : -1;
+    }
+    return { gray, width, height, threshold, lightSubject: balance > 0 };
+  }
+  function paintPose(model, offset, invert, pixels) {
+    const { gray, width, height, threshold, lightSubject } = model;
+    const cutoff = Math.max(0, Math.min(254, threshold + offset));
+    const reverse = lightSubject !== invert;
+    for (let y = 0; y < height; y++) {
+      const row = y * width, above = Math.max(0, row - width), below = Math.min(gray.length - width, row + width);
+      for (let x = 0; x < width; x++) {
+        const l = Math.max(0, x - 1), r = Math.min(width - 1, x + 1);
+        const sum = gray[above + l] + gray[above + x] + gray[above + r] + gray[row + l] + gray[row + x] + gray[row + r] + gray[below + l] + gray[below + x] + gray[below + r];
+        const value = sum <= cutoff * 9 !== reverse ? 0 : 255;
+        const j = (row + x) * 4;
+        pixels[j] = pixels[j + 1] = pixels[j + 2] = value;
+        pixels[j + 3] = 255;
+      }
+    }
+  }
+
+  // practice.ts
+  var school = [...Array(10).fill(30), ...Array(5).fill(120), 300, 300, 600];
+  function firstStage(mode, index, seconds2) {
+    if (mode === "memory") return { kind: "observe", duration: 15 };
+    return { kind: "draw", duration: mode === "school" ? school[index] : seconds2 };
+  }
+  function followingStage(mode, index, kind) {
+    if (mode === "memory") {
+      if (kind === "observe") return { kind: "recall", duration: 60 };
+      if (kind === "recall") return { kind: "compare", duration: 0 };
+    }
+    if (mode === "school" && index === school.length - 1) return { kind: "done", duration: 0 };
+    return null;
+  }
+
   // drawing.tsx
   var { useState: S4, useEffect: E4, useRef: R3 } = React;
   var clock = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
@@ -1511,7 +1617,7 @@
         const blob = await snapshot(player.current);
         if (!alive.current) return;
         const link = document.createElement("a");
-        link.download = "ViceVault-" + pose.id + "-" + Math.floor(pose.time * 1e3) + "ms.jpg";
+        link.download = "ViceVault-" + (String(pose.id).startsWith("blob:") ? "local" : pose.id) + "-" + Math.floor(pose.time * 1e3) + "ms.jpg";
         const url = URL.createObjectURL(blob);
         setTimeout(() => URL.revokeObjectURL(url), 3e4);
         link.href = url;
@@ -1521,19 +1627,19 @@
         if (alive.current) set("error");
       }
     }
-    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(SaveMoment, { player, id: pose.id, api: api2, t, timestamp: (time) => clock(Math.floor(time)), reference: true }), /* @__PURE__ */ React.createElement("button", { onClick: download, disabled: state === "busy" }, state === "error" ? t("Riprova JPEG", "Retry JPEG") : state === "busy" ? "\u2026" : "\u2193 JPEG"));
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, !String(pose.id).startsWith("blob:") && /* @__PURE__ */ React.createElement(SaveMoment, { player, id: pose.id, api: api2, t, timestamp: (time) => clock(Math.floor(time)), reference: true }), /* @__PURE__ */ React.createElement("button", { onClick: download, disabled: state === "busy" }, state === "error" ? t("Riprova JPEG", "Retry JPEG") : state === "busy" ? "\u2026" : "\u2193 JPEG"));
   }
   function Silhouette({ player, offset, invert, t }) {
     const canvas = R3(null), source = R3(null);
     const [failed, fail] = S4(false);
     React.useLayoutEffect(() => {
       try {
-        const video = player.current;
-        const scale = Math.min(1, 1440 / Math.max(video.videoWidth, video.videoHeight));
-        const width = canvas.current.width = Math.max(1, Math.round(video.videoWidth * scale));
-        const height = canvas.current.height = Math.max(1, Math.round(video.videoHeight * scale));
+        const media = poseMedia(player.current);
+        const scale = Math.min(1, 1440 / Math.max(media.width, media.height));
+        const width = canvas.current.width = Math.max(1, Math.round(media.width * scale));
+        const height = canvas.current.height = Math.max(1, Math.round(media.height * scale));
         const ctx = canvas.current.getContext("2d", { alpha: false, willReadFrequently: true });
-        ctx.drawImage(video, 0, 0, width, height);
+        ctx.drawImage(media.frame, 0, 0, width, height);
         const image = ctx.getImageData(0, 0, width, height);
         source.current = { ctx, image, model: analyzePose(image.data, width, height) };
       } catch {
@@ -1550,9 +1656,13 @@
   }
   function PoseGrid({ player, layout, opacity }) {
     const video = player.current;
-    const [size2, resize] = S4(() => [video.videoWidth, video.videoHeight]);
+    const dimensions = () => {
+      const { width: width2, height: height2 } = poseMedia(video);
+      return [width2, height2];
+    };
+    const [size2, resize] = S4(dimensions);
     E4(() => {
-      const update = () => resize([video.videoWidth, video.videoHeight]);
+      const update = () => resize(dimensions());
       video.addEventListener("resize", update);
       return () => video.removeEventListener("resize", update);
     }, [video]);
@@ -1602,7 +1712,7 @@
     E4(() => {
       queue.current = poseQueue(
         [front.current, backBuffer.current],
-        (id) => source ? [source] : api2("poses", { id, subjects: subjects.map((row) => row.id) }),
+        (id) => source?.choices ? source.choices(id) : source ? [source] : api2("poses", { id, subjects: subjects.map((row) => row.id) }),
         (slot2, current) => {
           setMissed(false);
           const time = (slot2 === 0 ? front : backBuffer).current.currentTime;
@@ -1684,6 +1794,7 @@
       setPhase(phase === "running" ? "paused" : "running");
     }
     function watchPose() {
+      if (isPhoto(pose.id)) return;
       if (phase === "running") pause();
       setWatch({ time: pose.time, id: pose.id, name });
     }
@@ -1739,7 +1850,7 @@
       window.addEventListener("keydown", key);
       return () => window.removeEventListener("keydown", key);
     }, [phase, watch, cursor, live, stage, silhouette]);
-    return /* @__PURE__ */ React.createElement("div", { className: watch ? "drawing watching" : "drawing" }, /* @__PURE__ */ React.createElement("div", { className: "pose-bar" }, /* @__PURE__ */ React.createElement("select", { title: t("Cronologia pose", "Pose history"), "aria-label": t("Cronologia pose", "Pose history"), disabled: recall || live < 1 || phase === "loading", value: cursor, onChange: (e) => visit(+e.target.value) }, history.map((item, i) => /* @__PURE__ */ React.createElement("option", { key: i, value: i }, t("Posa", "Pose"), " ", i + 1, " \xB7 ", clock(Math.floor(item.time)), " \xB7 ", item.name))), /* @__PURE__ */ React.createElement("button", { className: "pose-link", disabled: recall || !ready, title: name, onClick: watchPose }, /* @__PURE__ */ React.createElement("strong", null, "\u25B6 ", t("Apri video", "Open video")), /* @__PURE__ */ React.createElement("span", null, !ready && !failed ? t("Caricamento posa\u2026", "Loading pose\u2026") : name)), /* @__PURE__ */ React.createElement("button", { onClick: back }, t("Impostazioni", "Settings")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("div", { "data-mirrored": mirrored, className: monochrome ? "pose-frame monochrome" : "pose-frame" }, /* @__PURE__ */ React.createElement("div", { className: "pose-layer", ref: layer }, [front, backBuffer, review].map((ref, i) => /* @__PURE__ */ React.createElement(
+    return /* @__PURE__ */ React.createElement("div", { className: watch ? "drawing watching" : "drawing" }, /* @__PURE__ */ React.createElement("div", { className: "pose-bar" }, /* @__PURE__ */ React.createElement("select", { title: t("Cronologia pose", "Pose history"), "aria-label": t("Cronologia pose", "Pose history"), disabled: recall || live < 1 || phase === "loading", value: cursor, onChange: (e) => visit(+e.target.value) }, history.map((item, i) => /* @__PURE__ */ React.createElement("option", { key: i, value: i }, t("Posa", "Pose"), " ", i + 1, " \xB7 ", clock(Math.floor(item.time)), " \xB7 ", item.name))), /* @__PURE__ */ React.createElement("button", { className: "pose-link", disabled: isPhoto(pose?.id) || recall || !ready, title: name, onClick: watchPose }, /* @__PURE__ */ React.createElement("strong", null, isPhoto(pose?.id) ? t("Immagine", "Image") : "\u25B6 " + t("Apri video", "Open video")), /* @__PURE__ */ React.createElement("span", null, !ready && !failed ? t("Caricamento posa\u2026", "Loading pose\u2026") : name)), /* @__PURE__ */ React.createElement("button", { onClick: back }, t("Impostazioni", "Settings")), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("div", { "data-mirrored": mirrored, className: monochrome ? "pose-frame monochrome" : "pose-frame" }, /* @__PURE__ */ React.createElement("div", { className: "pose-layer", ref: layer }, [front, backBuffer, review].map((ref, i) => /* @__PURE__ */ React.createElement(
       "video",
       {
         key: i,
@@ -1750,7 +1861,7 @@
         disablePictureInPicture: true,
         "aria-hidden": silhouette || recall || slot !== i || failed || reviewing && !ready
       }
-    )), silhouette && ready && !recall && !watch && /* @__PURE__ */ React.createElement(Silhouette, { key: round, ...{ player, offset, invert, t } }), grid && ready && !recall && !watch && /* @__PURE__ */ React.createElement(PoseGrid, { key: round, ...{ player, layout, opacity } })), recall && /* @__PURE__ */ React.createElement("p", { role: "status" }, t("Disegna a memoria", "Draw from memory")), ready && !recall && /* @__PURE__ */ React.createElement("button", { ref: surface2, "data-zoomed": scale > 1, className: "pose-open", "aria-label": t("Riproduci ", "Play ") + name, onClick: watchPose }), reviewing && !ready && /* @__PURE__ */ React.createElement("p", { role: "status" }, failed ? t("Posa non disponibile", "Pose unavailable") : t("Caricamento posa\u2026", "Loading pose\u2026")), !reviewing && (phase === "error" || slot < 0) && /* @__PURE__ */ React.createElement("p", { role: "status" }, phase === "error" ? t("Nessun video riproducibile trovato. Prova un\u2019altra posa o cambia video.", "No playable video found. Try another pose or change video.") : t("Caricamento posa\u2026", "Loading pose\u2026"))), /* @__PURE__ */ React.createElement("div", { className: "pose-bar pose-controls" }, missed && !reviewing && phase === "paused" && /* @__PURE__ */ React.createElement("span", { role: "status" }, t("Nuova posa non disponibile. Riprova.", "Next pose unavailable. Try again.")), !reviewing && ready && mode !== "free" && /* @__PURE__ */ React.createElement("b", { className: "practice-stage", role: "status" }, mode === "school" ? done ? t("Sessione completata", "Session complete") : t("Posa", "Pose") + " " + round + " / " + school.length + " \xB7 " + clock(stage.duration) : stage.kind === "observe" ? t("Osserva", "Observe") : recall ? t("Disegna a memoria", "Draw from memory") : t("Confronta", "Compare")), reviewing ? /* @__PURE__ */ React.createElement("button", { onClick: () => visit(live) }, t("Torna alla posa", "Back to pose"), " ", live + 1) : timed && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("time", null, ready ? clock(left) : "\u2013:\u2013\u2013"), /* @__PURE__ */ React.createElement("progress", { value: ready ? left : 0, max: stage.duration }), /* @__PURE__ */ React.createElement("button", { disabled: !ready, onClick: pause }, phase === "paused" ? t("Riprendi", "Resume") : t("Pausa", "Pause"))), soundToggle, /* @__PURE__ */ React.createElement("button", { className: "pose-color", "aria-pressed": monochrome && !silhouette, "aria-keyshortcuts": "B", onClick: toggleColor }, t("Bianco e nero", "Black and white"), " ", /* @__PURE__ */ React.createElement("kbd", null, "B")), /* @__PURE__ */ React.createElement("button", { className: "pose-mask", "aria-pressed": silhouette, "aria-keyshortcuts": "S", onClick: toggleSilhouette }, "Silhouette ", /* @__PURE__ */ React.createElement("kbd", null, "S")), silhouette && /* @__PURE__ */ React.createElement("div", { className: "mask-tools" }, /* @__PURE__ */ React.createElement("label", null, t("Soglia", "Threshold"), " ", /* @__PURE__ */ React.createElement(
+    )), silhouette && ready && !recall && !watch && /* @__PURE__ */ React.createElement(Silhouette, { key: round, ...{ player, offset, invert, t } }), grid && ready && !recall && !watch && /* @__PURE__ */ React.createElement(PoseGrid, { key: round, ...{ player, layout, opacity } })), recall && /* @__PURE__ */ React.createElement("p", { role: "status" }, t("Disegna a memoria", "Draw from memory")), ready && !recall && /* @__PURE__ */ React.createElement("button", { ref: surface2, "data-zoomed": scale > 1, className: "pose-open", "aria-label": (isPhoto(pose.id) ? "Zoom " : t("Riproduci ", "Play ")) + name, onClick: watchPose }), reviewing && !ready && /* @__PURE__ */ React.createElement("p", { role: "status" }, failed ? t("Posa non disponibile", "Pose unavailable") : t("Caricamento posa\u2026", "Loading pose\u2026")), !reviewing && (phase === "error" || slot < 0) && /* @__PURE__ */ React.createElement("p", { role: "status" }, phase === "error" ? t("Nessun file leggibile. Prova un\u2019altra posa o cambia selezione.", "No readable file. Try another pose or change selection.") : t("Caricamento posa\u2026", "Loading pose\u2026"))), /* @__PURE__ */ React.createElement("div", { className: "pose-bar pose-controls" }, missed && !reviewing && phase === "paused" && /* @__PURE__ */ React.createElement("span", { role: "status" }, t("Nuova posa non disponibile. Riprova.", "Next pose unavailable. Try again.")), !reviewing && ready && mode !== "free" && /* @__PURE__ */ React.createElement("b", { className: "practice-stage", role: "status" }, mode === "school" ? done ? t("Sessione completata", "Session complete") : t("Posa", "Pose") + " " + round + " / " + school.length + " \xB7 " + clock(stage.duration) : stage.kind === "observe" ? t("Osserva", "Observe") : recall ? t("Disegna a memoria", "Draw from memory") : t("Confronta", "Compare")), reviewing ? /* @__PURE__ */ React.createElement("button", { onClick: () => visit(live) }, t("Torna alla posa", "Back to pose"), " ", live + 1) : timed && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("time", null, ready ? clock(left) : "\u2013:\u2013\u2013"), /* @__PURE__ */ React.createElement("progress", { value: ready ? left : 0, max: stage.duration }), /* @__PURE__ */ React.createElement("button", { disabled: !ready, onClick: pause }, phase === "paused" ? t("Riprendi", "Resume") : t("Pausa", "Pause"))), soundToggle, /* @__PURE__ */ React.createElement("button", { className: "pose-color", "aria-pressed": monochrome && !silhouette, "aria-keyshortcuts": "B", onClick: toggleColor }, t("Bianco e nero", "Black and white"), " ", /* @__PURE__ */ React.createElement("kbd", null, "B")), /* @__PURE__ */ React.createElement("button", { className: "pose-mask", "aria-pressed": silhouette, "aria-keyshortcuts": "S", onClick: toggleSilhouette }, "Silhouette ", /* @__PURE__ */ React.createElement("kbd", null, "S")), silhouette && /* @__PURE__ */ React.createElement("div", { className: "mask-tools" }, /* @__PURE__ */ React.createElement("label", null, t("Soglia", "Threshold"), " ", /* @__PURE__ */ React.createElement(
       "input",
       {
         type: "range",
@@ -1775,7 +1886,7 @@
       }
     ))), /* @__PURE__ */ React.createElement("button", { "aria-pressed": mirrored, "aria-keyshortcuts": "M", onClick: toggleMirror }, t("Specchio", "Mirror"), " ", /* @__PURE__ */ React.createElement("kbd", null, "M")), ready && !recall && /* @__PURE__ */ React.createElement("div", { className: "pose-zoom", role: "group", "aria-label": "Zoom" }, /* @__PURE__ */ React.createElement("button", { disabled: scale <= 1, "aria-label": t("Riduci", "Zoom out"), onClick: () => zoom.current?.step(0.8) }, "\u2212"), /* @__PURE__ */ React.createElement("button", { title: t("Vista intera (0)", "Fit image (0)"), "aria-label": t("Vista intera", "Fit image"), onClick: () => zoom.current?.reset() }, Math.round(scale * 100), "%"), /* @__PURE__ */ React.createElement("button", { disabled: scale >= 8, "aria-label": t("Ingrandisci", "Zoom in"), onClick: () => zoom.current?.step(1.25) }, "+")), ready && !recall && /* @__PURE__ */ React.createElement(Reference, { key: round, ...{ player, pose, api: api2, t }, pause: () => {
       if (phase === "running") pause();
-    } }), /* @__PURE__ */ React.createElement("button", { disabled: recall || cursor < 1 || phase === "loading", onClick: () => visit(cursor - 1) }, "\u2190 ", t("Precedente", "Previous")), done && !reviewing ? /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: back }, t("Nuova sessione", "New session")) : /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: advance }, !reviewing && ready && mode === "memory" && timed ? recall ? t("Confronta", "Compare") : t("Nascondi posa", "Hide pose") : !reviewing && mode === "school" && round === school.length ? t("Concludi", "Finish") : t("Successiva", "Next"), " \u2192")), watch && /* @__PURE__ */ React.createElement("section", { className: "pose-watch" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, watch.name), /* @__PURE__ */ React.createElement("button", { autoFocus: true, onClick: () => setWatch(null) }, "\u2190 ", t("Torna alla posa", "Back to pose"))), /* @__PURE__ */ React.createElement(Player, { catalog: true, id: watch.id, startTime: watch.time, t })));
+    } }), /* @__PURE__ */ React.createElement("button", { disabled: recall || cursor < 1 || phase === "loading", onClick: () => visit(cursor - 1) }, "\u2190 ", t("Precedente", "Previous")), done && !reviewing ? /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: back }, t("Nuova sessione", "New session")) : /* @__PURE__ */ React.createElement("button", { className: "hot", onClick: advance }, !reviewing && ready && mode === "memory" && timed ? recall ? t("Confronta", "Compare") : t("Nascondi posa", "Hide pose") : !reviewing && mode === "school" && round === school.length ? t("Concludi", "Finish") : t("Successiva", "Next"), " \u2192")), watch && /* @__PURE__ */ React.createElement("section", { className: "pose-watch" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, watch.name), /* @__PURE__ */ React.createElement("button", { autoFocus: true, onClick: () => setWatch(null) }, "\u2190 ", t("Torna alla posa", "Back to pose"))), String(watch.id).startsWith("blob:") ? /* @__PURE__ */ React.createElement(LocalPlayer, { ...{ watch, t } }) : /* @__PURE__ */ React.createElement(Player, { catalog: true, id: watch.id, startTime: watch.time, t })));
   }
   function Drawing({ Player, initial: initial3, close, api: api2, t }) {
     const [watch, setWatch] = S4(null), [mode, choose] = S4("free");
@@ -1812,6 +1923,7 @@
         clearTimeout(timer2);
       };
     }, [query, active2]);
+    E4(() => () => source?.choices && source.close(), [source]);
     function pick(video) {
       if (video) filter([]);
       select(video);
@@ -1819,15 +1931,15 @@
       list([]);
       fail(false);
     }
-    return /* @__PURE__ */ React.createElement(Modal, { label, close: watch ? () => setWatch(null) : close }, active2 ? /* @__PURE__ */ React.createElement(Session, { ...{ audio, soundToggle, subjects }, watch, setWatch, Player, source, mode, seconds: +duration, api: api2, t, close, back: () => start(false) }) : /* @__PURE__ */ React.createElement("div", { className: "drawing-setup" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, label), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Ogni posa mostra un fotogramma casuale. Il timer parte quando l\u2019immagine \xE8 pronta.", "Each pose shows a random frame. The timer starts when the image is ready.")), /* @__PURE__ */ React.createElement("div", { className: "practice-modes" }, [
+    return /* @__PURE__ */ React.createElement(Modal, { label, close: watch ? () => setWatch(null) : close }, active2 ? /* @__PURE__ */ React.createElement(Session, { ...{ audio, soundToggle, subjects }, watch, setWatch, Player, source, mode, seconds: +duration, api: api2, t, close, back: () => start(false) }) : /* @__PURE__ */ React.createElement("div", { className: "drawing-setup" }, /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("h3", null, label), /* @__PURE__ */ React.createElement("button", { onClick: close }, "\xD7 ", t("Chiudi", "Close"))), /* @__PURE__ */ React.createElement("p", null, t("Ogni posa mostra una foto o un fotogramma casuale. Il timer parte quando l\u2019immagine \xE8 pronta.", "Each pose shows a photo or a random frame. The timer starts when the image is ready.")), /* @__PURE__ */ React.createElement("div", { className: "practice-modes" }, [
       ["free", t("Libera", "Free")],
       ["school", t("Scuola di disegno", "Drawing school")],
       ["memory", t("Memoria", "Memory")]
-    ].map(([key, title]) => /* @__PURE__ */ React.createElement("button", { key, "aria-pressed": mode === key, onClick: () => choose(key) }, title))), mode === "school" ? /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, t("18 pose in 35 minuti", "18 poses in 35 minutes")), /* @__PURE__ */ React.createElement("br", null), "10 \xD7 0:30 \xB7 5 \xD7 2:00 \xB7 2 \xD7 5:00 \xB7 1 \xD7 10:00") : mode === "memory" ? /* @__PURE__ */ React.createElement("p", null, t("Osserva per 15 secondi, poi disegna a memoria per 60 secondi. Confronta il disegno con la posa e passa alla successiva quando vuoi.", "Observe for 15 seconds, then draw from memory for 60 seconds. Compare with the original and continue when ready.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Secondi per posa", "Seconds per pose"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: "86400", step: "1", value: duration, onChange: (e) => setDuration(e.target.value) })), /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [15, 30, 60, 120, 300, 600].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, onClick: () => setDuration(String(n)), "aria-pressed": n === +duration }, clock(n))))), /* @__PURE__ */ React.createElement("div", { className: "shot-row sound-setting" }, soundToggle, /* @__PURE__ */ React.createElement("span", null, t("Un tono a 5 secondi dalla fine, due al cambio.", "One tone with 5 seconds left, two at the change."))), !source && /* @__PURE__ */ React.createElement(PoseSubjects, { api: api2, t, selected: subjects, change: filter }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, source ? source.name : t("Video casuale a ogni posa", "Random video for each pose")), source && /* @__PURE__ */ React.createElement("button", { onClick: () => pick(null) }, "\xD7 ", t("Usa video casuali", "Use random videos"))), subjects.length > 0 ? /* @__PURE__ */ React.createElement("p", null, t("Azzera il filtro per scegliere un singolo video.", "Clear the filter to choose a single video.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Usa sempre lo stesso video (facoltativo)", "Use one video throughout (optional)"), /* @__PURE__ */ React.createElement("input", { type: "search", value: query, placeholder: t("Cerca nel catalogo\u2026", "Search catalog\u2026"), onChange: (e) => {
+    ].map(([key, title]) => /* @__PURE__ */ React.createElement("button", { key, "aria-pressed": mode === key, onClick: () => choose(key) }, title))), mode === "school" ? /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, t("18 pose in 35 minuti", "18 poses in 35 minutes")), /* @__PURE__ */ React.createElement("br", null), "10 \xD7 0:30 \xB7 5 \xD7 2:00 \xB7 2 \xD7 5:00 \xB7 1 \xD7 10:00") : mode === "memory" ? /* @__PURE__ */ React.createElement("p", null, t("Osserva per 15 secondi, poi disegna a memoria per 60 secondi. Confronta il disegno con la posa e passa alla successiva quando vuoi.", "Observe for 15 seconds, then draw from memory for 60 seconds. Compare with the original and continue when ready.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Secondi per posa", "Seconds per pose"), /* @__PURE__ */ React.createElement("input", { type: "number", min: "1", max: "86400", step: "1", value: duration, onChange: (e) => setDuration(e.target.value) })), /* @__PURE__ */ React.createElement("div", { className: "shot-row presets" }, [15, 30, 60, 120, 300, 600].map((n) => /* @__PURE__ */ React.createElement("button", { key: n, onClick: () => setDuration(String(n)), "aria-pressed": n === +duration }, clock(n))))), /* @__PURE__ */ React.createElement("div", { className: "shot-row sound-setting" }, soundToggle, /* @__PURE__ */ React.createElement("span", null, t("Un tono a 5 secondi dalla fine, due al cambio.", "One tone with 5 seconds left, two at the change."))), /* @__PURE__ */ React.createElement(LocalPicker, { ...{ pick, t } }), !source && /* @__PURE__ */ React.createElement(PoseSubjects, { api: api2, t, selected: subjects, change: filter }), /* @__PURE__ */ React.createElement("div", { className: "shot-row" }, /* @__PURE__ */ React.createElement("b", null, source ? source.name : t("Video casuale a ogni posa", "Random video for each pose")), source && /* @__PURE__ */ React.createElement("button", { onClick: () => pick(null) }, "\xD7 ", t("Usa video casuali", "Use random videos"))), !source?.choices && (subjects.length > 0 ? /* @__PURE__ */ React.createElement("p", null, t("Azzera il filtro per scegliere un singolo video.", "Clear the filter to choose a single video.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", null, t("Usa sempre lo stesso video (facoltativo)", "Use one video throughout (optional)"), /* @__PURE__ */ React.createElement("input", { type: "search", value: query, placeholder: t("Cerca nel catalogo\u2026", "Search catalog\u2026"), onChange: (e) => {
       search(e.target.value);
       list([]);
       fail(false);
-    } })), query.trim() && /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, results.map((r) => /* @__PURE__ */ React.createElement("button", { key: r.id, onClick: () => pick(r) }, r.name, " \xB7 ", r.subject)), failed ? t("Ricerca non riuscita", "Search failed") : !results.length && t("Nessun video disponibile", "No available videos"))), /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: mode === "free" && (!Number.isInteger(+duration) || +duration < 1 || +duration > 86400), onClick: () => start(true) }, t("Inizia", "Start"), " \u2192")));
+    } })), query.trim() && /* @__PURE__ */ React.createElement("div", { className: "pose-results" }, results.map((r) => /* @__PURE__ */ React.createElement("button", { key: r.id, onClick: () => pick(r) }, r.name, " \xB7 ", r.subject)), failed ? t("Ricerca non riuscita", "Search failed") : !results.length && t("Nessun video disponibile", "No available videos")))), /* @__PURE__ */ React.createElement("button", { className: "hot", disabled: mode === "free" && (!Number.isInteger(+duration) || +duration < 1 || +duration > 86400), onClick: () => start(true) }, t("Inizia", "Start"), " \u2192")));
   }
 
   // app.tsx

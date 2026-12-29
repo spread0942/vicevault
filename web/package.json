@@ -1,6 +1,6 @@
 {
   "private":true,
   "type":"module",
-  "scripts":{"test":"node frames.test.mjs","build":"esbuild app.tsx --bundle --outfile=../cmd/vicevault/public/app.js"},
+  "scripts":{"test":"node --test *.test.mjs","build":"esbuild app.tsx --bundle --outfile=../cmd/vicevault/public/app.js"},
   "devDependencies":{"esbuild":"0.25.12"}
 }

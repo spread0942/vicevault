@@ -1,3 +1,4 @@
+import {isPhoto,loadPhoto,poseMedia} from './localMedia.ts'
 export const limit=120
 
 export function seconds(value:string){
@@ -138,16 +139,17 @@ export function striped(pixels:Uint8ClampedArray,width:number,height:number){
 }
 
 export async function snapshot(video:HTMLVideoElement,direct=false){
- const scale=Math.min(1,4096/Math.max(video.videoWidth,video.videoHeight))
- const width=Math.max(1,Math.round(video.videoWidth*scale))
- const height=Math.max(1,Math.round(video.videoHeight*scale))
+ const media=poseMedia(video)
+ const scale=Math.min(1,4096/Math.max(media.width,media.height))
+ const width=Math.max(1,Math.round(media.width*scale))
+ const height=Math.max(1,Math.round(media.height*scale))
  const ctx=surface(width,height)
  // Freeze the decoded frame before scaling, without advancing playback.
  let frame:ImageBitmap|undefined
  if(!direct&&typeof createImageBitmap==='function'){
-   try{frame=await createImageBitmap(video)}catch{/* Some decoders only support direct drawing. */}
+   try{frame=await createImageBitmap(media.frame)}catch{/* Some decoders only support direct drawing. */}
  }
- try{ctx.drawImage(frame||video,0,0,width,height)}
+ try{ctx.drawImage(frame||media.frame,0,0,width,height)}
  finally{frame?.close()}
  const blob=await jpeg(ctx.canvas)
  if(striped(await sample(blob,96,48),96,48)){
@@ -234,7 +236,11 @@ export async function loadPose(video:HTMLVideoElement,sources,signal:AbortSignal
  for(const source of sources){
    signal.throwIfAborted()
    try{
-     const url='/api/source?id='+source.id
+     if(isPhoto(source.id)){
+       await loadPhoto(video,source.id,signal)
+       return source
+     }
+     const url=String(source.id).startsWith('blob:')?source.id:'/api/source?id='+source.id
      if(video.getAttribute('src')!==url||video.error||video.readyState<2||video.seeking){
        const ready=waitVideo(video,'loadedmetadata',signal)
        video.src=url
